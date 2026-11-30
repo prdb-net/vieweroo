@@ -185,7 +185,7 @@ struct FiltersButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "slider.horizontal.3")
+            Label("Filters", systemImage: "slider.horizontal.3").labelStyle(.titleAndIcon)
                 .foregroundStyle(active ? Color.accentColor : Color.primary)
         }
         .help("Filters").accessibilityLabel("Filters")
@@ -203,7 +203,7 @@ struct SortButton: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
+            Label("Sort", systemImage: "arrow.up.arrow.down").labelStyle(.titleAndIcon)
                 .foregroundStyle(model.videoSort == shelf.sortOptions.first ? Color.primary : Color.accentColor)
         }
         .menuIndicator(.hidden)
@@ -312,7 +312,7 @@ struct CollectionHeading<Actions: View>: View {
 
     private var heading: some View {
         HStack(alignment: .firstTextBaseline, spacing: VSpace.tight) {
-            Text(title).font(.largeTitle.bold()).minimumScaleFactor(0.6)
+            Text(title).font(.system(.largeTitle, design: .serif, weight: .semibold))
                 .accessibilityAddTraits(.isHeader).textSelection(.enabled)
             Text(count).font(.callout.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
         }

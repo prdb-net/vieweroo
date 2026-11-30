@@ -9,12 +9,12 @@ struct EntryPRDBMetadata: View {
         let keys = title.tagKeys ?? []
         if title.alternativeTitle != nil || title.durationSeconds != nil || !keys.isEmpty {
             VStack(alignment: .leading, spacing: VSpace.tight) {
-                Text("PRDB Metadata").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("PRDB Metadata").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 if let alternative = title.alternativeTitle {
-                    Text("Also known as \(alternative)").textSelection(.enabled)
+                    metadataRow("Also known as", value: alternative)
                 }
                 if let seconds = title.durationSeconds {
-                    Text("Catalog duration \(clockLabel(Double(seconds)))")
+                    metadataRow("Catalog duration", value: clockLabel(Double(seconds)))
                 }
                 if !keys.isEmpty {
                     ChipRows {
@@ -27,6 +27,21 @@ struct EntryPRDBMetadata: View {
             .font(.callout)
         }
     }
+    private func metadataRow(_ name: String, value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: VSpace.control) {
+                Text(name).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(value).textSelection(.enabled)
+            }.fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: VSpace.unit) {
+                Text(name).foregroundStyle(.secondary)
+                Text(value).textSelection(.enabled)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
 }
 
 struct EntryPerformers: View {
@@ -36,7 +51,7 @@ struct EntryPerformers: View {
     @ViewBuilder var body: some View {
         if let people = entry.match?.performers, !people.isEmpty {
             VStack(alignment: .leading, spacing: VSpace.control) {
-                Text("Performers").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("Performers").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: VSpace.group) {
                         ForEach(people) { person in
@@ -47,15 +62,18 @@ struct EntryPerformers: View {
                                     AsyncImage(url: model.artworkURL(person.portraitURL)) { phase in
                                         if let image = phase.image { image.resizable().scaledToFill() }
                                         else { Image(systemName: "person.fill").font(.title).foregroundStyle(.tertiary) }
-                                    }.frame(width: 40, height: 40).background(.quaternary).clipShape(Circle())
+                                    }.frame(width: 44, height: 44).background(.quaternary).clipShape(Circle())
                                     .overlay {
                                         if model.visit.selectedTile == .performer(person.id) {
                                             Circle().strokeBorder(Color.accentColor, lineWidth: 2)
                                         }
                                     }
-                                    Text(person.name).lineLimit(2).frame(width: 74)
+                                    Text(person.name).font(.callout.weight(.medium))
+                                        .lineLimit(2).multilineTextAlignment(.center).frame(width: 74)
                                 }
                             }.buttonStyle(.plain)
+                            .help("Browse videos featuring \(person.name)")
+                            .accessibilityLabel("Browse videos featuring \(person.name)")
                             .accessibilityAddTraits(model.visit.selectedTile == .performer(person.id) ? .isSelected : [])
                         }
                     }

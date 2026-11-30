@@ -61,24 +61,102 @@ struct CollectionCoverTile: View {
                 model.browse(collection.shelf, from: collection.tile)
             }
         } label: {
-            VStack(alignment: .leading, spacing: VSpace.tight) {
+            CollectionCoverLabel(title: collection.name, detail: collection.videoCountLabel, selected: selected) {
                 CollectionCoverImage(model: model, id: collection.id, cover: collection.cover, symbol: collection.symbol)
-                    .overlay {
-                        if selected { RoundedRectangle(cornerRadius: VSpace.tight).strokeBorder(Color.accentColor, lineWidth: 2) }
-                    }
-                    .overlay(alignment: .topTrailing) { if let checked { SelectionCheckmark(checked: checked) } }
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: VSpace.unit) {
-                    Text(collection.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                    Text(collection.videoCountLabel).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }.contentShape(Rectangle())
+            }
+            .overlay(alignment: .topTrailing) { if let checked { SelectionCheckmark(checked: checked) } }
         }
         .buttonStyle(.plain)
+        .help(collection.name)
+        .accessibilityLabel(collection.name)
+        .accessibilityValue(collection.videoCountLabel)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .contextMenu {
             if checked == nil { Button("Choose Cover…", action: chooseCover).disabled(collection.memberIDs.isEmpty) }
         }
+    }
+}
+
+/// A collection reads as one cover. The shade follows the text height, including wrapped names.
+struct CollectionCoverLabel<Artwork: View>: View {
+    let title: String
+    let detail: String
+    let selected: Bool
+    var reservesFavoriteSpace = false
+    @ViewBuilder let artwork: () -> Artwork
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: VSpace.tight, style: .continuous)
+        artwork()
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.title3.bold())
+                        .lineLimit(2)
+                    Text(detail)
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.leading)
+                .padding(.leading, VSpace.control)
+                .padding(.trailing, reservesFavoriteSpace ? 40 : VSpace.control)
+                .padding(.vertical, VSpace.tight)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    if reduceTransparency || contrast == .increased {
+                        Color.black
+                    } else {
+                        // Keep even the first line readable over a white frame.
+                        LinearGradient(colors: [.black.opacity(0.68), .black.opacity(0.88)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .overlay(alignment: .top) {
+                                LinearGradient(colors: [.clear, .black.opacity(0.68)],
+                                               startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 22)
+                                    .offset(y: -22)
+                            }
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay {
+                if selected { shape.strokeBorder(Color.accentColor, lineWidth: 3) }
+            }
+            .contentShape(shape)
+    }
+}
+
+/// Borrow the parallel cuts and warm linen of the Vieweroo mark for covers awaiting a still.
+struct EmptyCollectionCover: View {
+    let symbol: String
+
+    var body: some View {
+        Rectangle().fill(CollectionPalette.ink)
+            .aspectRatio(16/9, contentMode: .fit)
+            .overlay {
+                Canvas { context, size in
+                    for edge in [0.62, 0.78] {
+                        var splice = Path()
+                        let x = size.width * edge
+                        splice.move(to: CGPoint(x: x, y: 0))
+                        splice.addLine(to: CGPoint(x: x + size.width * 0.12, y: 0))
+                        splice.addLine(to: CGPoint(x: x - size.height * 0.6 + size.width * 0.12, y: size.height))
+                        splice.addLine(to: CGPoint(x: x - size.height * 0.6, y: size.height))
+                        splice.closeSubpath()
+                        context.fill(splice, with: .color(CollectionPalette.linen.opacity(0.32)))
+                    }
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                Image(systemName: symbol)
+                    .font(.title2.weight(.medium))
+                    .foregroundStyle(CollectionPalette.linen)
+                    .padding(VSpace.control)
+            }
+            .accessibilityHidden(true)
     }
 }
 
@@ -93,13 +171,11 @@ struct CollectionCoverImage: View {
         // Each saved frame has its own revision, so a decoded cover never goes stale.
         let key = cover.map { "cover:" + $0.revision }
         let image = (held?.revision == cover?.revision ? held?.image : nil) ?? key.flatMap(ArtworkCache.shared.image)
-        RoundedRectangle(cornerRadius: VSpace.tight).fill(.quaternary.opacity(0.5))
-            .aspectRatio(16/9, contentMode: .fit)
+        EmptyCollectionCover(symbol: symbol)
             .overlay {
                 if let image { Image(nsImage: image).resizable().scaledToFill() }
-                else { Image(systemName: symbol).font(.title).foregroundStyle(.secondary) }
             }
-            .clipShape(RoundedRectangle(cornerRadius: VSpace.tight))
+            .clipped()
             .task(id: cover?.revision) {
                 guard let cover, let key else { held = nil; return }
                 let catalog = model.catalog, id = id

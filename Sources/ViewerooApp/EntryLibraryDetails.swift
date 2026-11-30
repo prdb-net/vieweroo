@@ -26,103 +26,19 @@ struct EntryLibraryDetails: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: VSpace.unit) {
-                    Text(entry.title).font(.title2.bold()).textSelection(.enabled)
-                        .accessibilityAddTraits(.isHeader)
-                    let studios = model.studioDirectory.browsingStudios(for: entry)
-                    HStack {
-                        if studios.count == 1, let studio = studios.first {
-                            studioLink(studio)
-                        } else {
-                            Menu("\(studios.count) studios") {
-                                ForEach(studios) { studio in studioLink(studio) }
-                            }.fixedSize()
-                        }
-                        if let quality = entry.videoInfo?.quality { Text(quality).foregroundStyle(.secondary) }
-                        if let duration = entry.duration { Text(clockLabel(duration)).foregroundStyle(.secondary) }
-                    }.font(.callout)
-                    if studios.count == 1, let account = studios.first?.creator { CreatorProfileView(account: account) }
-                }
-                Spacer()
-                Button("Close Details", systemImage: "xmark.circle.fill", action: model.goBack)
-                    .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help("Close details (Esc)")
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                titleHeader.fixedSize(horizontal: false, vertical: true)
+                Divider()
+                ScrollView { details }.frame(minHeight: 200, idealHeight: 200)
             }
-            .padding(VSpace.group)
-            Divider()
+            // An unusually long title can scroll with the actions in a compact inspector.
             ScrollView {
-                VStack(alignment: .leading, spacing: VSpace.group) {
-                    let playable = LibraryModel.cinemaPlayable(entry)
-                    HStack(spacing: VSpace.tight) {
-                        Button { model.play(entry) } label: {
-                            Label(entry.resume > 0 ? "Resume at \(clockLabel(entry.resume))" : "Play", systemImage: "play.fill")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .help(entry.resume > 0 ? "Resume in Cinema Mode" : "Play in Cinema Mode")
-                        Menu {
-                            if entry.resume > 0 {
-                                Button("Play from Beginning") { model.play(entry, at: 0) }
-                            }
-                            Menu("Play on Display") { DisplayChoices { model.playOnDisplay(entry, screen: $0) } }
-                        } label: { Label("More playback options", systemImage: "ellipsis") }
-                        .labelStyle(.iconOnly).fixedSize().help("More playback options")
-                        Spacer()
-                    }
-                    .disabled(!playable)
-                    HStack(spacing: VSpace.tight) {
-                        EntryReactions(model: model, entry: entry)
-                        PlaylistMenu(model: model, entryID: entry.id)
-                            .labelStyle(.iconOnly).help("Add to Playlist")
-                        Spacer()
-                    }
-                    if !playable {
-                        Label(entry.availability == .offline ? "Reconnect the source drive to play this video." :
-                              entry.availability == .missing ? "This file is missing from its source folder." :
-                              entry.playbackFailure ?? "Playback unavailable", systemImage: "exclamationmark.triangle")
-                            .font(.callout)
-                    }
-                    if let description = entry.localDescription {
-                        Text(description).textSelection(.enabled)
-                    }
-                    EntryPerformers(model: model, entry: entry)
-                    if let match = entry.match {
-                        EntryPRDBMetadata(title: match, tagNames: model.prdbTagDirectory?.names ?? [:])
-                    }
+                VStack(alignment: .leading, spacing: 0) {
+                    titleHeader
                     Divider()
-                    Picker("Orientation", selection: Binding(get: { entry.localOrientation }, set: { value in
-                        model.change("Orientation updated", entryIDs: [entry.id]) {
-                            try $0.setLocalOrientation(entryID: entry.id, value: value)
-                        }
-                    })) {
-                        Text("Use PRDB Value (\((entry.match?.orientation ?? .unknown).label))")
-                            .tag(nil as VideoOrientation?)
-                        ForEach(VideoOrientation.allCases, id: \.self) { value in
-                            Text(value.label).tag(Optional(value))
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    EntryTagEditor(model: model, entry: entry)
-                    Divider()
-                    EntryHistory(model: model, entry: entry)
-                    Divider()
-                    DisclosureGroup("File", isExpanded: $fileExpanded) { fileSection }
-                    Divider()
-                    DisclosureGroup("PRDB Match and Studio", isExpanded: $matchExpanded) {
-                        VStack(alignment: .leading, spacing: VSpace.group) {
-                            matchSection
-                            studioSection
-                        }.padding(.vertical, VSpace.tight)
-                    }
-                    if entry.availability != .available {
-                        Button("Remove Library Entry…", systemImage: "trash", role: .destructive) { deleting = true }
-                            .labelStyle(.iconOnly).help("Remove Library Entry…")
-                    }
+                    details
                 }
-                .padding(VSpace.group)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .disclosureGroupStyle(FullWidthDisclosureStyle())
             }
         }
         .disabled(savingName)
@@ -136,6 +52,161 @@ struct EntryLibraryDetails: View {
                 model.change("Entry removed") { try $0.deleteEntry(entry.id) }
             }
         } message: { Text("Its ratings, history, and playlist memberships will be deleted from this library.") }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: VSpace.group) {
+            let playable = LibraryModel.cinemaPlayable(entry)
+            playbackBanner
+            HStack(spacing: VSpace.tight) {
+                EntryReactions(model: model, entry: entry)
+                Spacer(minLength: 0)
+                PlaylistMenu(model: model, entryID: entry.id)
+                    .labelStyle(.iconOnly).help("Add to Playlist")
+            }
+            if !playable {
+                Label(entry.availability == .offline ? "Reconnect the source drive to play this video." :
+                      entry.availability == .missing ? "This file is missing from its source folder." :
+                      entry.playbackFailure ?? "Playback unavailable", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+            }
+            if let description = entry.localDescription {
+                Text(description).textSelection(.enabled)
+            }
+            EntryPerformers(model: model, entry: entry)
+            if let match = entry.match {
+                EntryPRDBMetadata(title: match, tagNames: model.prdbTagDirectory?.names ?? [:])
+            }
+            Divider()
+            Picker("Orientation", selection: Binding(get: { entry.localOrientation }, set: { value in
+                model.change("Orientation updated", entryIDs: [entry.id]) {
+                    try $0.setLocalOrientation(entryID: entry.id, value: value)
+                }
+            })) {
+                Text("Use PRDB Value (\((entry.match?.orientation ?? .unknown).label))")
+                    .tag(nil as VideoOrientation?)
+                ForEach(VideoOrientation.allCases, id: \.self) { value in
+                    Text(value.label).tag(Optional(value))
+                }
+            }
+            .pickerStyle(.menu)
+            EntryTagEditor(model: model, entry: entry)
+            Divider()
+            EntryHistory(model: model, entry: entry)
+            Divider()
+            DisclosureGroup("File", isExpanded: $fileExpanded) { fileSection }
+            Divider()
+            DisclosureGroup("PRDB Match and Studio", isExpanded: $matchExpanded) {
+                VStack(alignment: .leading, spacing: VSpace.group) {
+                    matchSection
+                    studioSection
+                }.padding(.vertical, VSpace.tight)
+            }
+            if entry.availability != .available {
+                Button("Remove Library Entry…", systemImage: "trash", role: .destructive) { deleting = true }
+                    .labelStyle(.iconOnly).help("Remove Library Entry…")
+            }
+        }
+        .padding(VSpace.group)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .disclosureGroupStyle(FullWidthDisclosureStyle())
+    }
+
+    private var titleHeader: some View {
+        let studios = model.studioDirectory.browsingStudios(for: entry)
+        return VStack(alignment: .leading, spacing: VSpace.tight) {
+            HStack(alignment: .top, spacing: VSpace.tight) {
+                Text(entry.title)
+                    .font(.title.bold()).tracking(-0.4)
+                    .textSelection(.enabled).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Close Details", systemImage: "xmark.circle.fill", action: model.goBack)
+                    .labelStyle(.iconOnly).buttonStyle(.plain)
+                    .foregroundStyle(.secondary).font(.title3)
+                    .help("Close details (Esc)")
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: VSpace.control) {
+                    studioLinks(studios)
+                    mediaFacts
+                }.fixedSize()
+                VStack(alignment: .leading, spacing: VSpace.unit) {
+                    studioLinks(studios)
+                    mediaFacts
+                }
+            }
+            .font(.callout)
+            if studios.count == 1, let account = studios.first?.creator {
+                CreatorProfileView(account: account).font(.callout)
+            }
+        }
+        .padding(VSpace.group)
+    }
+
+    @ViewBuilder private func studioLinks(_ studios: [StudioOption]) -> some View {
+        if studios.count == 1, let studio = studios.first {
+            studioLink(studio)
+        } else {
+            Menu("\(studios.count) studios") {
+                ForEach(studios) { studio in studioLink(studio) }
+            }
+        }
+    }
+
+    private var mediaFacts: some View {
+        HStack(spacing: VSpace.tight) {
+            if let quality = entry.videoInfo?.quality {
+                Text(quality).font(.caption.weight(.semibold))
+                    .padding(.horizontal, VSpace.unit)
+                    .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(.secondary) }
+                    .accessibilityLabel("Video quality \(quality)")
+            }
+            if let duration = entry.duration {
+                Label(clockLabel(duration), systemImage: "clock")
+                    .monospacedDigit().accessibilityLabel("Duration \(clockLabel(duration))")
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    private var playbackBanner: some View {
+        let playable = LibraryModel.cinemaPlayable(entry)
+        let label = entry.resume > 0 ? "Resume at \(clockLabel(entry.resume))" : "Play"
+        return ZStack(alignment: .bottomTrailing) {
+            Button { model.play(entry) } label: {
+                Color.black
+                    .frame(height: 92)
+                    .overlay {
+                        Poster(model: model, entry: entry, scrubbable: false)
+                            .aspectRatio(16 / 9, contentMode: .fill)
+                    }
+                    .clipped()
+                    .overlay(alignment: .bottomLeading) {
+                        Label(label, systemImage: "play.fill")
+                            .font(.headline).monospacedDigit()
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, VSpace.control).padding(.vertical, VSpace.unit + 2)
+                            .background(.white, in: Capsule())
+                            .padding(VSpace.tight)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: VSpace.tight, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: VSpace.tight, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .help(entry.resume > 0 ? "Resume in Cinema Mode" : "Play in Cinema Mode")
+
+            Menu {
+                if entry.resume > 0 {
+                    Button("Play from Beginning") { model.play(entry, at: 0) }
+                }
+                Menu("Play on Display") { DisplayChoices { model.playOnDisplay(entry, screen: $0) } }
+            } label: { Label("More playback options", systemImage: "ellipsis") }
+            .labelStyle(.iconOnly).fixedSize().help("More playback options")
+            .background(.background, in: Capsule())
+            .padding(VSpace.tight)
+        }
+        .disabled(!playable)
     }
 
     private var fileSection: some View {

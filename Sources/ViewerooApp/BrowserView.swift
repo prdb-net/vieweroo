@@ -10,14 +10,14 @@ struct BrowserView: View {
     private func columns(for viewportWidth: CGFloat) -> [GridItem] {
         let gutter = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
         let width = max(1, viewportWidth - 2 * VSpace.section - gutter)
-        let count = max(1, Int((width + VSpace.group) / (176 + VSpace.group)))
+        let minimum: CGFloat = model.shelf.isVideoCollection ? 176 : 224
+        let count = max(1, Int((width + VSpace.group) / (minimum + VSpace.group)))
         let tileWidth = min(320, floor((width - CGFloat(count - 1) * VSpace.group) / CGFloat(count)))
         return Array(repeating: GridItem(.fixed(tileWidth), spacing: VSpace.group, alignment: .topLeading), count: count)
     }
     @FocusState private var focusedTitle: Int64?
     @State private var coverCollection: CoverCollection?
     @State private var keyboard = GridKeyboard()
-    @Environment(\.colorScheme) private var scheme
     private var studioIndex: Bool { model.shelf == .studios }
     private var playlistID: Int64? {
         if case let .playlist(id) = model.shelf { return id }
@@ -138,20 +138,8 @@ struct BrowserView: View {
                 if selection != nil {
                     if !model.visit.filters.isEmpty { FilterChips(filters: model.filterBinding) }
                 } else {
-                CollectionHeading(title: model.collectionTitle, count: "\(count) \(unit)", filters: model.filterBinding) {
-                    if model.shelf.isVideoCollection {
-                        Menu {
-                            DisplayChoices { model.startCinema(on: $0) }
-                        } label: {
-                            Label("Cinema Mode", systemImage: "play.rectangle")
-                        } primaryAction: { model.startCinema() }
-                        .disabled(!records.contains(where: LibraryModel.cinemaPlayable))
-                        .help("Play the visible videos in order")
-                    }
-                    if case let .studio(_, id?) = model.shelf, let account = model.studioDirectory.site(id)?.creator {
-                        CreatorProfileView(account: account)
-                    }
-                }
+                    collectionHeader(count: "\(count) \(unit)", first: records.first(where: LibraryModel.cinemaPlayable),
+                                     showsArtwork: columns.count >= 3 && model.detailID == nil && !model.narrowed)
                 }
                 if count == 0 { empty }
                 else if !collections.isEmpty {
@@ -220,6 +208,24 @@ struct BrowserView: View {
         }
     }
 
+    @ViewBuilder private func collectionHeader(count: String, first: CatalogEntry?, showsArtwork: Bool) -> some View {
+        if showsArtwork, let first {
+            CinemaCollectionHeader(model: model, first: first, count: count)
+            creatorLink
+        } else {
+            CollectionHeading(title: model.collectionTitle, count: count, filters: model.filterBinding) {
+                if model.shelf.isVideoCollection { CinemaMenu(model: model, available: first != nil) }
+                creatorLink
+            }
+        }
+    }
+
+    @ViewBuilder private var creatorLink: some View {
+        if case let .studio(_, id?) = model.shelf, let account = model.studioDirectory.site(id)?.creator {
+            CreatorProfileView(account: account)
+        }
+    }
+
     @ViewBuilder private func videoTile(_ entry: CatalogEntry) -> some View {
         let tile = BrowseTile.video(entry.id)
         if let selected = selection {
@@ -229,7 +235,7 @@ struct BrowserView: View {
                 else { selection?.insert(entry.id) }
             } label: {
                 VStack(alignment: .leading, spacing: VSpace.tight) {
-                    poster(entry, tile: tile)
+                    poster(entry)
                         .overlay(alignment: .topTrailing) { SelectionCheckmark(checked: selected.contains(entry.id)) }
                     tileCaption(entry, underlined: false)
                 }
@@ -246,14 +252,18 @@ struct BrowserView: View {
                     Button {
                         if playable { model.play(entry) } else { model.openDetail(entry.id) }
                     } label: {
-                        poster(entry, tile: tile)
+                        poster(entry)
                             .overlay(alignment: .topTrailing) {
-                                if playable && hovered {
-                                    Image(systemName: "play.fill")
-                                        .frame(width: 30, height: 30)
-                                        .foregroundStyle(.white)
-                                        .background(.black.opacity(0.76), in: Circle())
-                                        .padding(VSpace.tight).allowsHitTesting(false)
+                                if hovered {
+                                    Label(action, systemImage: playable ? "play.fill" : "info.circle")
+                                        .font(.caption.weight(.semibold))
+                                        .padding(.horizontal, VSpace.tight).frame(height: 22)
+                                        .foregroundStyle(.black)
+                                        .background(.white, in: Capsule())
+                                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                                        .padding(.trailing, VSpace.tight)
+                                        .padding(.top, VSpace.group)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
                                 }
                             }
                             .contentShape(Rectangle())
@@ -280,6 +290,7 @@ struct BrowserView: View {
     /// The poster badges in words.
     private func tileFacts(_ entry: CatalogEntry) -> String {
         var facts: [String] = []
+        if let status = unavailableStatus(entry) { facts.append(status.label) }
         if entry.favorite { facts.append("Favorite") }
         if entry.rating != 0 { facts.append(entry.rating > 0 ? "Liked" : "Disliked") }
         if let duration = entry.duration { facts.append(clockLabel(duration) + " long") }
@@ -289,17 +300,36 @@ struct BrowserView: View {
 
     private func tileCaption(_ entry: CatalogEntry, underlined: Bool) -> some View {
         VStack(alignment: .leading, spacing: VSpace.unit) {
-            Text(entry.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+            Text(entry.title).font(.title3.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
+                .foregroundStyle(underlined ? Color.accentColor : Color.primary)
                 .underline(underlined)
+            if let status = unavailableStatus(entry) {
+                HStack(spacing: VSpace.unit) {
+                    Image(systemName: status.symbol).foregroundStyle(.orange).accessibilityHidden(true)
+                    Text(status.label)
+                }
+                .font(.subheadline.weight(.medium)).lineLimit(1)
+            } else if model.shelf != .frequent {
+                let studios = model.studioDirectory.assignedStudios(for: entry).map(\.name)
+                if !studios.isEmpty || entry.videoInfo != nil {
+                    HStack(alignment: .firstTextBaseline, spacing: VSpace.unit) {
+                        if !studios.isEmpty {
+                            Text(studios.joined(separator: " · ")).font(.subheadline).lineLimit(1)
+                        }
+                        if let quality = entry.videoInfo?.quality {
+                            if !studios.isEmpty { Spacer(minLength: VSpace.unit) }
+                            Text(quality).font(.caption.weight(.semibold)).fixedSize()
+                        }
+                    }
+                    .foregroundStyle(.secondary)
+                }
+            }
             if model.shelf == .frequent {
                 Text(entry.viewingSummary).font(.subheadline).foregroundStyle(.secondary)
                 if model.videoSort == .played, let played = entry.lastPlayed {
                     Text("Watched " + Date(timeIntervalSince1970: played).formatted(.relative(presentation: .named)))
                         .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
-            }
-            if let subtitle = subtitle(entry) {
-                Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -310,35 +340,25 @@ struct BrowserView: View {
             ForEach(studios) { item in
                 let studio = item.studio
                 let tile = BrowseTile.studio(studio.name, siteID: studio.siteID)
-                ZStack(alignment: Alignment(horizontal: .trailing, vertical: .studioTitle)) {
+                let count = item.count == 1 ? "1 video" : "\(item.count) videos"
+                let detail = [count, studio.creator?.platform].compactMap { $0 }.joined(separator: " · ")
+                ZStack(alignment: .bottomTrailing) {
                     Button { model.browse(.studio(studio.name, siteID: studio.siteID), from: tile) } label: {
-                        VStack(alignment: .leading, spacing: VSpace.tight) {
+                        CollectionCoverLabel(title: studio.name, detail: detail, selected: isSelected(tile),
+                                             reservesFavoriteSpace: true) {
                             if let custom = model.studioCovers[studio.id], let libraryID = model.libraryID {
                                 CollectionCoverImage(model: model, id: .studio(libraryID: libraryID, studioID: studio.id),
                                                      cover: custom, symbol: "film.stack")
-                                    .overlay {
-                                        if isSelected(tile) {
-                                            RoundedRectangle(cornerRadius: VSpace.tight).strokeBorder(Color.accentColor, lineWidth: 2)
-                                        }
-                                    }
-                                    .accessibilityHidden(true)
                             } else if let cover = item.cover {
-                                poster(cover, tile: tile)
+                                Poster(model: model, entry: cover, scrubbable: false)
                             } else {
-                                RoundedRectangle(cornerRadius: VSpace.tight)
-                                    .fill(.quaternary.opacity(0.5)).aspectRatio(16/9, contentMode: .fit)
-                                    .overlay { Image(systemName: "film.stack").font(.title).foregroundStyle(.secondary) }
+                                EmptyCollectionCover(symbol: "film.stack")
                             }
-                            VStack(alignment: .leading, spacing: VSpace.unit) {
-                                Text(studio.name).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                                    .padding(.trailing, 28)
-                                    .alignmentGuide(.studioTitle) { $0[VerticalAlignment.center] }
-                                if let creator = studio.creator { Text(creator.platform).font(.subheadline).foregroundStyle(.secondary) }
-                                Text(item.count == 1 ? "1 video" : "\(item.count) videos")
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                        }.contentShape(Rectangle())
+                        }
                     }.buttonStyle(.plain)
+                    .help(studio.name)
+                    .accessibilityLabel(studio.name)
+                    .accessibilityValue(detail)
                     .accessibilityAddTraits(model.visit.selectedTile == tile ? .isSelected : [])
                     .contextMenu {
                         Button("Choose Cover…") {
@@ -348,10 +368,13 @@ struct BrowserView: View {
                     let favorite = model.favoriteStudioIDs.contains(studio.id)
                     Button { model.toggleStudioFavorite(studio) } label: {
                         Image(systemName: favorite ? "heart.fill" : "heart")
-                            .foregroundStyle(favorite ? VideoReaction.favorite.tint(in: scheme) : Color.secondary)
-                            .frame(width: 24, height: 24)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(favorite ? VideoReaction.favorite.tint(in: .dark) : .white)
+                            .frame(width: 30, height: 30)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding([.bottom, .trailing], VSpace.tight)
                     .help(favorite ? "Remove from favorite studios" : "Add to favorite studios")
                     .accessibilityLabel("Favorite " + studio.name)
                     .accessibilityValue(favorite ? "On" : "Off")
@@ -365,28 +388,23 @@ struct BrowserView: View {
         return model.visit.selectedTile == tile
     }
 
-    private func poster(_ entry: CatalogEntry, tile: BrowseTile) -> some View {
-        Poster(model: model, entry: entry, scrubbable: selection == nil && tile == .video(entry.id))
+    private func poster(_ entry: CatalogEntry) -> some View {
+        Poster(model: model, entry: entry, scrubbable: selection == nil)
+            .overlay { TileBadges(entry: entry) }
             .overlay {
-                // A studio tile borrows the poster of its first video, without that video's state.
-                if tile == .video(entry.id) { TileBadges(entry: entry) }
-            }
-            .overlay {
-                if isSelected(tile) {
+                if isSelected(.video(entry.id)) {
                     RoundedRectangle(cornerRadius: VSpace.tight, style: .continuous)
                         .strokeBorder(Color.accentColor, lineWidth: 2)
                 }
             }
     }
 
-    private func subtitle(_ entry: CatalogEntry) -> String? {
-        if entry.availability == .offline { return "Source offline" }
-        if entry.availability == .missing { return "File missing" }
-        if entry.playbackFailure != nil { return "Playback unavailable" }
-        if model.shelf == .frequent { return nil }
-        // "Unknown Studio" under every tile of an unmatched library says nothing. Show what is known.
-        let known = model.studioDirectory.assignedStudios(for: entry).map(\.name) + [entry.videoInfo?.quality].compactMap { $0 }
-        return known.isEmpty ? nil : known.joined(separator: " · ")
+    private func unavailableStatus(_ entry: CatalogEntry) -> (label: String, symbol: String)? {
+        switch entry.availability {
+        case .offline: ("Source offline", "externaldrive.badge.xmark")
+        case .missing: ("File missing", "questionmark.folder")
+        case .available: entry.playbackFailure == nil ? nil : ("Playback unavailable", "exclamationmark.triangle")
+        }
     }
     private func move(_ entry: CatalogEntry, by delta: Int, among visible: [CatalogEntry], playlist: Int64) {
         var ids = model.orderedIDs
@@ -396,17 +414,26 @@ struct BrowserView: View {
         model.change("Playlist order saved") { try $0.reorderPlaylist(playlist, entryIDs: ids) }
     }
     @ViewBuilder private var empty: some View {
-        if model.shelf == .playlists {
-            ContentUnavailableView(model.narrowed ? "No matching playlists" : "No playlists yet",
-                                   systemImage: model.narrowed ? "magnifyingglass" : "list.and.film",
-                                   description: Text(model.narrowed ? "Try a different search or clear a filter." : selection == nil ? "Click the edit pencil to create your first playlist." : "Click New Playlist to create your first playlist."))
+        if model.narrowed {
+            let noun = switch model.shelf {
+            case .playlists: "playlists"
+            case .tags: "tags"
+            case .studios: "studios"
+            default: "videos"
+            }
+            ContentUnavailableView {
+                Label("No matching " + noun, systemImage: "magnifyingglass")
+            } actions: {
+                Button(model.visit.filters.isEmpty ? "Clear Search" : model.searchTerm.isEmpty ? "Clear Filters" : "Clear Search and Filters") {
+                    model.refine(query: "", filters: CollectionFilters())
+                }
+            }
+        } else if model.shelf == .playlists {
+            ContentUnavailableView("No playlists yet", systemImage: "list.and.film",
+                                   description: Text(selection == nil ? "Click the edit pencil to create your first playlist." : "Click New Playlist to create your first playlist."))
         } else if model.shelf == .tags {
-            ContentUnavailableView(model.narrowed ? "No matching tags" : "No tags yet",
-                                   systemImage: model.narrowed ? "magnifyingglass" : "tag",
-                                   description: Text(model.narrowed ? "Try a different search or clear a filter." : "Create a tag in Manage Tags or add one to a video."))
-        } else if model.narrowed {
-            ContentUnavailableView(studioIndex ? "No matching studios" : "No matching videos", systemImage: "magnifyingglass",
-                                   description: Text("Try a different search or clear a filter."))
+            ContentUnavailableView("No tags yet", systemImage: "tag",
+                                   description: Text("Create a tag in Manage Tags or add one to a video."))
         }
         else if model.sources.isEmpty && model.entries.isEmpty {
             ContentUnavailableView {
@@ -470,17 +497,10 @@ private struct TileBadges: View {
 
 private struct TileBadge: ViewModifier {
     func body(content: Content) -> some View {
-        content.font(.caption2.weight(.semibold))
+        content.font(.caption.weight(.semibold))
             .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(.black.opacity(0.72), in: Capsule())
+            .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
     }
-}
-
-private extension VerticalAlignment {
-    enum StudioTitle: AlignmentID {
-        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[VerticalAlignment.center] }
-    }
-    static let studioTitle = VerticalAlignment(StudioTitle.self)
 }
 
 struct Poster: View {

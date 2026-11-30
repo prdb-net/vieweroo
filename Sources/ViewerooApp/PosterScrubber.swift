@@ -36,7 +36,7 @@ private struct CachedPreview: View {
     let revision: Int
     let fraction: CGFloat
     @State private var frames: [PreviewFrame] = []
-    @State private var still: (image: NSImage, time: Double)?
+    @State private var still: (image: NSImage, time: Double, index: Int)?
 
     var body: some View {
         let index = min(Int(fraction * CGFloat(frames.count)), frames.count - 1)
@@ -48,13 +48,22 @@ private struct CachedPreview: View {
                 }
             }
             .clipped()
-            .overlay(alignment: .topLeading) {
+            .overlay {
                 if let still {
-                    Text(clockLabel(still.time))
-                        .font(.caption.monospacedDigit())
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .foregroundStyle(.white).background(.black.opacity(0.8), in: Capsule())
-                        .padding(VSpace.tight)
+                    GeometryReader { geometry in
+                        let compact = geometry.size.width < 120
+                        VStack(alignment: .leading, spacing: VSpace.unit) {
+                            if !compact && frames.count > 1 {
+                                PreviewFrameStrip(count: frames.count, current: still.index)
+                            }
+                            Text(clockLabel(still.time))
+                                .font(.caption.monospacedDigit().weight(.semibold))
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .foregroundStyle(.white)
+                                .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 4))
+                        }
+                        .padding(compact ? VSpace.unit : VSpace.tight)
+                    }
                 }
             }
             .task(id: revision) {
@@ -65,7 +74,29 @@ private struct CachedPreview: View {
                 guard let frame else { still = nil; return }
                 let bytes = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: frame.url) }.value
                 guard !Task.isCancelled else { return }
-                still = bytes.flatMap(NSImage.init(data:)).map { ($0, frame.time) }
+                still = bytes.flatMap(NSImage.init(data:)).map { ($0, frame.time, index) }
             }
+    }
+}
+
+/// One mark per cached still. Highlight the image already on screen even while the next one loads.
+private struct PreviewFrameStrip: View {
+    let count: Int
+    let current: Int
+
+    var body: some View {
+        Canvas { context, size in
+            let step = size.width / CGFloat(count)
+            let gap = min(2, step / 3)
+            for index in 0..<count {
+                let rect = CGRect(x: CGFloat(index) * step + gap / 2, y: 1,
+                                  width: step - gap, height: size.height - 2)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1),
+                             with: .color(.white.opacity(index == current ? 1 : 0.30)))
+            }
+        }
+        .frame(height: 5)
+        .background(.black.opacity(0.76), in: Capsule())
+        .accessibilityHidden(true)
     }
 }

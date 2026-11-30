@@ -196,9 +196,14 @@ struct LibraryView: View {
             Divider()
             Button("New Library…") { sheet = .library }
         } label: {
-            Text(name).font(.headline).lineLimit(1)
-                .frame(maxWidth: 220)
-                .fixedSize(horizontal: true, vertical: false)
+            HStack(spacing: VSpace.unit) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 24, height: 24)
+                    .accessibilityHidden(true)
+                Text(name).font(.headline).lineLimit(1)
+            }
+            .frame(maxWidth: 220)
+            .fixedSize(horizontal: true, vertical: false)
         }
         .menuIndicator(.visible)
         .help("Switch library (\(name))")
@@ -210,8 +215,8 @@ struct LibraryView: View {
                 Section("Library") {
                     Label("Studios", systemImage: "square.grid.2x2").tag(Shelf.studios)
                     Label("All Videos", systemImage: "film.stack").tag(Shelf.all)
-                    Label("Favorites", systemImage: "heart").tag(Shelf.favorites)
-                    Label("Liked", systemImage: "hand.thumbsup").tag(Shelf.liked)
+                    Label { Text("Favorites") } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }.tag(Shelf.favorites)
+                    Label { Text("Liked") } icon: { Image(systemName: "hand.thumbsup.fill").foregroundStyle(.mint) }.tag(Shelf.liked)
                     Label("Tags", systemImage: "tag").tag(Shelf.tags)
                     Label("Watch History", systemImage: "clock.arrow.circlepath").tag(Shelf.frequent)
                     Label("Playlists", systemImage: "list.and.film").tag(Shelf.playlists)

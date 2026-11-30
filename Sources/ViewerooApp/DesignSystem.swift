@@ -10,6 +10,13 @@ enum VSpace {
     static let page: CGFloat = 32
 }
 
+/// The linen and ink colors of the Vieweroo icon, used on collection artwork.
+enum CollectionPalette {
+    static let linen = Color(red: 245/255, green: 236/255, blue: 218/255)
+    static let ink = Color(red: 83/255, green: 61/255, blue: 50/255)
+    static let darkInk = Color(red: 0.19, green: 0.15, blue: 0.14)
+}
+
 struct FullWidthDisclosureStyle: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {

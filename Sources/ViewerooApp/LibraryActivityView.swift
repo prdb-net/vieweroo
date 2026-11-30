@@ -6,27 +6,33 @@ struct LibraryActivityButton: View {
     let openSettings: () -> Void
     @State private var expanded = false
 
-    private var summary: String {
-        if model.loadingLibrary { return "Opening library…" }
-        if model.scanBusy { return "Scanning folders…" }
+    private var status: (text: String, symbol: String) {
+        if model.loadingLibrary { return ("Opening library…", "hourglass") }
+        if model.scanBusy { return ("Scanning folders…", "folder.badge.gearshape") }
         switch model.previews.phase {
-        case .checking: return "Checking previews…"
-        case .preparing: return "Preparing previews"
+        case .checking: return ("Checking previews…", "photo.stack")
+        case .preparing: return ("Preparing previews", "photo.stack")
         case .idle: break
         }
-        if let activity = model.lookupActivity { return activity }
-        if model.networkStatus != nil { return "PRDB needs attention" }
-        if !model.previews.failures.isEmpty { return "Preview issues" }
-        if model.sources.contains(where: { !$0.online }) { return "Folders offline" }
-        return "Ready"
+        if let activity = model.lookupActivity { return (activity, "magnifyingglass") }
+        if model.networkStatus != nil { return ("PRDB needs attention", "exclamationmark.triangle") }
+        if !model.previews.failures.isEmpty { return ("Preview issues", "exclamationmark.triangle") }
+        if model.sources.contains(where: { !$0.online }) { return ("Folders offline", "externaldrive.badge.xmark") }
+        return ("Ready", "checkmark.circle.fill")
     }
 
     var body: some View {
-        Button { expanded.toggle() } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(summary).lineLimit(2)
-                if model.previews.phase == .preparing {
-                    Text("\(model.previews.ready) / \(model.previews.total)").monospacedDigit()
+        let status = status
+        return Button { expanded.toggle() } label: {
+            HStack(spacing: VSpace.tight) {
+                Image(systemName: status.symbol)
+                    .foregroundStyle(status.symbol == "checkmark.circle.fill" ? Color.green : Color.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(status.text).lineLimit(2)
+                    if model.previews.phase == .preparing {
+                        Text("\(model.previews.ready) / \(model.previews.total)").monospacedDigit()
+                    }
                 }
             }
             .font(.caption)
@@ -37,7 +43,7 @@ struct LibraryActivityButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Library activity")
         .accessibilityValue(model.previews.phase == .preparing
-                            ? "\(summary), \(model.previews.ready) of \(model.previews.total)" : summary)
+                            ? "\(status.text), \(model.previews.ready) of \(model.previews.total)" : status.text)
         .help("Show library activity")
         .popover(isPresented: $expanded, arrowEdge: .trailing) {
             LibraryActivityView(model: model) {
