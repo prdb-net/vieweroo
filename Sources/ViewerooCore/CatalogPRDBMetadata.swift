@@ -36,7 +36,8 @@ extension Catalog {
                     FROM entry WHERE libraryID = ? AND matchData IS NOT NULL
                 )
                 SELECT id, json_extract(title, '$.id') AS titleID FROM matches
-                WHERE json_type(title, '$.id') = 'text' AND COALESCE(json_type(title, '$.tagKeys'), 'null') = 'null'
+                WHERE json_type(title, '$.id') = 'text' AND
+                    (json_extract(title, '$.tagKeys') IS NULL OR json_extract(title, '$.orientation') IS NULL)
                 """, arguments: [libraryID])
             var entries: [String: [Int64]] = [:]
             while let row = try rows.next() {
@@ -55,16 +56,20 @@ extension Catalog {
             var changed = false
             for title in titles {
                 let titleID = title.id.lowercased()
-                guard let tagKeys = title.tagKeys, let ids = entries[titleID] else { continue }
+                guard let ids = entries[titleID] else { continue }
                 for id in ids {
                     // A match can be removed or corrected while the batch is in flight.
                     guard let data = try Data.fetchOne(db, sql: "SELECT matchData FROM entry WHERE id = ?", arguments: [id]),
                           let cached = try? decoder.decode(PRDBTitle.self, from: data),
-                          cached.id.lowercased() == titleID, cached.tagKeys == nil else { continue }
-                    let updated = PRDBTitle(id: cached.id, title: cached.title, studio: cached.studio,
-                                            performers: cached.performers, previewURL: cached.previewURL,
-                                            alternativeTitle: title.alternativeTitle, durationSeconds: title.durationSeconds,
-                                            tagKeys: tagKeys)
+                          cached.id.lowercased() == titleID else { continue }
+                    var updated = cached
+                    if cached.tagKeys == nil, let tags = title.tagKeys {
+                        updated.tagKeys = tags
+                        updated.alternativeTitle = cached.alternativeTitle ?? title.alternativeTitle
+                        updated.durationSeconds = cached.durationSeconds ?? title.durationSeconds
+                    }
+                    if cached.orientation == nil { updated.orientation = title.orientation }
+                    guard updated != cached else { continue }
                     try db.execute(sql: "UPDATE entry SET matchData = ? WHERE id = ?", arguments: [try encoder.encode(updated), id])
                     changed = true
                 }

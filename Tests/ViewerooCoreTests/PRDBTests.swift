@@ -56,7 +56,7 @@ struct PRDBTests {
     }
 
     @Test func identifyMapsResultsByRefAndOnlyAutoLinksUniqueHashes() async throws {
-        let film = #"{"id":"one","title":"River","alternativeTitle":"Rapids","durationSeconds":75,"durationMs":84000,"tags":["water"],"site":{"id":"s","title":"Birch"},"actors":[{"id":"p","name":"Alex","images":[{"imageType":3,"url":"https://img.example/p.jpg"}]}],"images":[{"url":"https://img.example/v.jpg"}]}"#
+        let film = #"{"id":"one","title":"River","orientation":"straight","alternativeTitle":"Rapids","durationSeconds":75,"durationMs":84000,"tags":["water"],"site":{"id":"s","title":"Birch"},"actors":[{"id":"p","name":"Alex","images":[{"imageType":3,"url":"https://img.example/p.jpg"}]}],"images":[{"url":"https://img.example/v.jpg"}]}"#
         let other = #"{"id":"two","title":"Ridge","alternativeTitle":null,"durationSeconds":null,"tags":[],"actors":[],"images":[]}"#
         let client = PRDBClient { request in
             #expect(request.value(forHTTPHeaderField: "X-Api-Key") == "test-key")
@@ -97,6 +97,7 @@ struct PRDBTests {
         #expect(auto.studio?.name == "Birch")
         #expect(auto.alternativeTitle == "Rapids")
         #expect(auto.durationSeconds == 75)
+        #expect(auto.orientation == .straight)
         #expect(auto.tagKeys == ["water"])
         #expect(results["two"]?.autoTitle == nil)
         #expect(results["two"]?.candidates == [auto])
@@ -105,6 +106,7 @@ struct PRDBTests {
         #expect(results["four"]?.autoTitle == nil)
         #expect(results["four"]?.candidates.map(\.id) == ["two", "one"])
         #expect(results["four"]?.candidates.first?.tagKeys == [])
+        #expect(results["four"]?.candidates.first?.orientation == nil)
         #expect(results["four"]?.candidates.first?.durationSeconds == nil)
     }
 
@@ -148,9 +150,11 @@ struct PRDBTests {
             }
             #expect(url.path == "/videos")
             #expect(query.contains(.init(name: "Search", value: "Blue & Gold")))
-            return reply(#"{"totalCount":1,"items":[{"id":"v","title":"Blue & Gold","siteId":"s","siteTitle":"Sky","actors":[{"id":"a","name":"Alex"}]}]}"#, request)
+            return reply(#"{"totalCount":1,"items":[{"id":"v","title":"Blue & Gold","orientation":"future-category","siteId":"s","siteTitle":"Sky","actors":[{"id":"a","name":"Alex"}]}]}"#, request)
         }
-        #expect(try await client.search(" Blue & Gold ", key: "key").first?.performers.first?.name == "Alex")
+        let result = try #require(try await client.search(" Blue & Gold ", key: "key").first)
+        #expect(result.performers.first?.name == "Alex")
+        #expect(result.orientation == .unknown)
         #expect(try await client.studios(key: "key").map(\.name) == ["Sky", "Hill"])
     }
 

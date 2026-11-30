@@ -1,10 +1,25 @@
 import AppKit
 import Foundation
+import Observation
 import ViewerooCore
 
-/// Source folders, scans, video-info probes and preview generation of the open library.
-/// The model keeps the state. These methods run the work in its `LibraryWork` slots.
+/// UI and HTTP refreshes share one queue per library. An HTTP refresh can outlive a library switch.
+@MainActor @Observable
+final class LibraryScan {
+    @ObservationIgnored var queue: [CatalogSource] = []
+    @ObservationIgnored var task: Task<Void, Never>?
+    @ObservationIgnored var viaAPI = false
+    @ObservationIgnored var requested = false
+    var current: CatalogSource?
+}
+
+/// Source scans can run across libraries. Video probes and previews belong to the open library.
 extension LibraryModel {
+    func cancelScans() {
+        for scan in scans.values { scan.task?.cancel() }
+        scans.removeAll()
+    }
+
     func pickSource() {
         guard phase == .ready, libraryID != nil, let window = NSApp.keyWindow, panel == nil else { return }
         let picker = NSOpenPanel()
@@ -33,8 +48,6 @@ extension LibraryModel {
 
     func refresh() {
         guard phase == .ready, libraryID != nil else { return }
-        work[.availability]?.cancel()
-        unreadableVideoInfo.removeAll()
         scanCurrentSources(requested: true)
     }
 
@@ -43,53 +56,62 @@ extension LibraryModel {
         do {
             let sources = try catalog.sources(libraryID: libraryID)
             let pending = requested ? sources : sources.filter { $0.scanPending && $0.online }
-            if requested || !pending.isEmpty { scan(pending, requested: requested) }
+            if requested || !pending.isEmpty { scan(pending, in: libraryID, requested: requested) }
         } catch { message = error.localizedDescription }
     }
 
-    func scan(_ list: [CatalogSource], requested: Bool = false) {
+    func scan(_ list: [CatalogSource], in id: Int64, requested: Bool = false, viaAPI: Bool = false) {
         guard let catalog else { return }
-        refreshRequested = refreshRequested || requested
-        var queued = Set(scanQueue.map(\.id))
-        for source in list where (requested || source.id != scanningSourceID) && queued.insert(source.id).inserted {
-            scanQueue.append(source)
+        if requested, libraryID == id {
+            work[.availability]?.cancel()
+            unreadableVideoInfo.removeAll()
         }
-        guard !scanBusy else { return }
-        let token = UUID()
-        scanToken = token; scanBusy = true
-        work[.scan] = Task {
+        let scan = scans[id] ?? LibraryScan()
+        scan.viaAPI = scan.viaAPI || viaAPI
+        scan.requested = scan.requested || requested
+        var queued = Set(scan.queue.map(\.id))
+        for source in list where (requested || source.id != scan.current?.id) && queued.insert(source.id).inserted {
+            scan.queue.append(source)
+        }
+        guard scan.task == nil else { return }
+        scans[id] = scan
+        scan.task = Task {
             var errors: [String] = []
             while true {
-                guard scanToken == token, !Task.isCancelled else { return }
-                if scanQueue.isEmpty {
-                    await reload()?.value
-                    guard scanToken == token, !Task.isCancelled else { return }
-                    if scanQueue.isEmpty { break }
+                guard !Task.isCancelled else { return }
+                if scan.queue.isEmpty {
+                    if scan.viaAPI {
+                        do { try await LibraryJobs.cacheMissingHashes(libraryID: id, catalog: catalog) }
+                        catch { errors.append(error.localizedDescription) }
+                        guard !Task.isCancelled else { return }
+                    }
+                    if libraryID == id { await reload()?.value }
+                    guard !Task.isCancelled else { return }
+                    if scan.queue.isEmpty { break }
                 }
-                let source = scanQueue.removeFirst()
-                scanningSourceID = source.id
-                scanningFolder = source.url.lastPathComponent
+                let source = scan.queue.removeFirst()
+                scan.current = source
                 let task = Task.detached(priority: .utility) {
                     // Scanner reports each committed batch serially on its worker.
                     let throttle = DiscoveryUpdates()
                     try CatalogScanner(catalog: catalog).scan(source: source) {
                         if throttle.shouldRefresh() {
-                            Task { @MainActor in if self.scanToken == token { self.reload() } }
+                            Task { @MainActor in if self.libraryID == id, self.scans[id] === scan { self.reload() } }
                         }
                     }
                 }
                 do { try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } }
                 catch { if !Task.isCancelled { errors.append("\(source.url.lastPathComponent) (\(error.localizedDescription))") } }
-                guard scanToken == token else { return }
-                scanningSourceID = nil
+                guard !Task.isCancelled else { return }
+                scan.current = nil
             }
-            scanBusy = false; scanningFolder = nil
+            scans[id] = nil
+            guard libraryID == id else { return }
             if !errors.isEmpty {
                 message = "Some folders could not be scanned: " + errors.joined(separator: ", ")
-            } else if refreshRequested {
+            } else if scan.requested {
                 notify("Library refreshed")
             }
-            refreshRequested = false
             generatePreviews()
             startLookups()
         }

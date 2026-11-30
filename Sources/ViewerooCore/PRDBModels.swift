@@ -57,19 +57,33 @@ public struct PRDBPerformer: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+public enum VideoOrientation: String, Codable, CaseIterable, Sendable {
+    case straight, trans, gay, unknown
+
+    public var label: String { rawValue.capitalized }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: value) ?? .unknown
+    }
+}
+
 public struct PRDBTitle: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let title: String
     public let studio: PRDBStudio?
     public let performers: [PRDBPerformer]
     public let previewURL: URL?
-    public let alternativeTitle: String?
-    public let durationSeconds: Int?
+    public internal(set) var alternativeTitle: String?
+    public internal(set) var durationSeconds: Int?
     /// Nil for a cached title from before API 0.27. An empty array is a known untagged title.
-    public let tagKeys: [String]?
+    public internal(set) var tagKeys: [String]?
+    /// Nil when the server or a legacy cache did not supply the field.
+    public internal(set) var orientation: VideoOrientation?
     public init(id: String, title: String, studio: PRDBStudio? = nil,
                 performers: [PRDBPerformer] = [], previewURL: URL? = nil,
-                alternativeTitle: String? = nil, durationSeconds: Int? = nil, tagKeys: [String]? = nil) {
+                alternativeTitle: String? = nil, durationSeconds: Int? = nil, tagKeys: [String]? = nil,
+                orientation: VideoOrientation? = nil) {
         self.id = id
         self.title = title
         self.studio = studio
@@ -78,6 +92,7 @@ public struct PRDBTitle: Codable, Hashable, Identifiable, Sendable {
         self.alternativeTitle = alternativeTitle
         self.durationSeconds = durationSeconds
         self.tagKeys = tagKeys
+        self.orientation = orientation
     }
 }
 

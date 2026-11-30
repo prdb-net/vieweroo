@@ -299,10 +299,11 @@ struct Video: Codable {
     var alternativeTitle: String?
     var durationSeconds: Int?
     var tags: [String]?
+    var orientation: VideoOrientation?
     var titleRecord: PRDBTitle {
         PRDBTitle(id: id, title: title, studio: site?.studio, performers: actors.map(\.record),
                   previewURL: images.lazy.compactMap(\.httpsURL).first,
-                  alternativeTitle: alternativeTitle, durationSeconds: durationSeconds, tagKeys: tags)
+                  alternativeTitle: alternativeTitle, durationSeconds: durationSeconds, tagKeys: tags, orientation: orientation)
     }
 }
 struct Summary: Codable, PlatformFields {
@@ -319,9 +320,10 @@ struct Summary: Codable, PlatformFields {
     var alternativeTitle: String?
     var durationSeconds: Int?
     var tags: [String]?
+    var orientation: VideoOrientation?
     var titleRecord: PRDBTitle {
         PRDBTitle(id: id, title: title, studio: PRDBStudio(id: siteId, name: siteTitle, creator: creator),
                   performers: actors.map(\.record), alternativeTitle: alternativeTitle,
-                  durationSeconds: durationSeconds, tagKeys: tags)
+                  durationSeconds: durationSeconds, tagKeys: tags, orientation: orientation)
     }
 }

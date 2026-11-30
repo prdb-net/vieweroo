@@ -11,7 +11,7 @@ struct CinemaSuggestions: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        let suggestions = RelatedVideo.suggestions(for: entry, in: queue).prefix(limit)
+        let suggestions = RelatedVideo.suggestions(for: entry, in: queue, directory: model.studioDirectory).prefix(limit)
         if !suggestions.isEmpty {
             VStack(alignment: .leading, spacing: VSpace.tight) {
                 Text("More to Watch")
@@ -51,7 +51,10 @@ private struct RelatedVideoButton: View {
     let select: () -> Void
     @State private var hovered = false
 
-    private var subtitle: String? { suggestion.entry.studio }
+    private var subtitle: String? {
+        let names = model.studioDirectory.assignedStudios(for: suggestion.entry).map(\.name)
+        return names.isEmpty ? nil : names.joined(separator: " · ")
+    }
 
     var body: some View {
         Button(action: select) {

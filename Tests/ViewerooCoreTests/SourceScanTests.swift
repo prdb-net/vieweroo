@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GRDB
 import XCTest
@@ -140,6 +141,39 @@ final class SourceScanTests: XCTestCase {
     }
 
     #if DEBUG
+    @MainActor
+    func testAPIRefreshSharesTheSourceQueueAcrossSwitchesAndStopsOnLock() throws {
+        _ = NSApplication.shared
+        let root = try temporaryDirectory()
+        defer { try? files.removeItem(at: root) }
+        try files.createDirectory(at: root.appending(path: "Media"), withIntermediateDirectories: true)
+        try Data("[]".utf8).write(to: root.appending(path: "prdb.json"))
+        let suite = "vieweroo.refresh-switch.\(UUID().uuidString)"
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let model = TestLibraryProfile.model(at: root, preferences: preferences)
+        model.start()
+        let catalog = try XCTUnwrap(model.catalog)
+        let first = try XCTUnwrap(model.libraryID)
+        let other = try catalog.createLibrary(name: "Other")
+        let sources = try catalog.sources(libraryID: first)
+        XCTAssertFalse(sources.isEmpty)
+
+        // Queue both requests before the main actor yields to the scan worker.
+        model.refresh()
+        model.scan(sources, in: first, requested: true, viaAPI: true)
+        let scan = try XCTUnwrap(model.scans[first])
+        let task = try XCTUnwrap(scan.task)
+        XCTAssertEqual(scan.queue.map(\.id), sources.map(\.id))
+        model.selectLibrary(other.id)
+        XCTAssertTrue(model.scans[first] === scan)
+        XCTAssertFalse(model.scanBusy)
+        XCTAssertFalse(task.isCancelled)
+        model.conceal(.locked)
+        XCTAssertTrue(task.isCancelled)
+        XCTAssertTrue(model.scans.isEmpty)
+    }
+
     @MainActor
     func testAddingSourcesDuringImportSkipsCompletedRootsAndPreservesQueuedWork() async throws {
         let root = try temporaryDirectory()

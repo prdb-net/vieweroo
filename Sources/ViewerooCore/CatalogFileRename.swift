@@ -24,22 +24,25 @@ extension Catalog {
     /// If the app stops in between, `finishInterruptedRenames` completes or undoes the rename.
     @discardableResult
     package func renameFile(_ selection: CatalogEntry, basename: String) throws -> [Int64: Set<Int64>] {
-        try renameFile(entryID: selection.id, basename: basename) { entry in
+        try renameFile(entryID: selection.id, basename: basename) { _, entry in
             guard entry.path == selection.path, entry.fileSize == selection.fileSize,
                   entry.modified == selection.modified else { throw FileRenameError.unavailable }
         }.affectedEntries
     }
 
     func renameFile(entryID: Int64, libraryID: Int64, revision: String, basename: String) throws ->
-        (entry: CatalogEntry, affectedEntries: [Int64: Set<Int64>]) {
-        try renameFile(entryID: entryID, basename: basename, missing: EnrichmentError.missing) { entry in
+        (entry: APIEntry, affectedEntries: [Int64: Set<Int64>]) {
+        var directory = StudioDirectory()
+        let renamed = try renameFile(entryID: entryID, basename: basename, missing: EnrichmentError.missing) { db, entry in
             guard entry.libraryID == libraryID else { throw EnrichmentError.missing }
-            guard try APIEntryMetadata(entry).revision == revision else { throw EnrichmentError.conflict }
+            directory = try Self.assignmentDirectory(db, entries: [entry])
+            guard try APIEntryMetadata(entry, directory: directory).revision == revision else { throw EnrichmentError.conflict }
         }
+        return try (APIEntry(renamed.entry, directory: directory), renamed.affectedEntries)
     }
 
     private func renameFile(entryID: Int64, basename input: String, missing: any Error = FileRenameError.unavailable,
-                            validate: (CatalogEntry) throws -> Void) throws ->
+                            validate: (Database, CatalogEntry) throws -> Void) throws ->
         (entry: CatalogEntry, affectedEntries: [Int64: Set<Int64>]) {
         let basename = input.trimmingCharacters(in: .whitespacesAndNewlines)
         let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:"))
@@ -56,7 +59,7 @@ extension Catalog {
 
         let (entry, source, affected) = try database.write { db -> (CatalogEntry, URL, [Int64: Set<Int64>]) in
             guard let entry = try Self.fetchEntry(db, id: entryID) else { throw missing }
-            try validate(entry)
+            try validate(db, entry)
             let source = entry.url
             guard entry.availability == .available,
                   let info = try? source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]),

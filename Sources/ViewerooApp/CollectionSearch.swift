@@ -37,11 +37,12 @@ struct CollectionFilters: Equatable {
     var selected: Set<CollectionFilter> = []
     var group = StudioGroup.all
     var qualities: Set<String> = []
+    var orientations: Set<VideoOrientation> = []
     // Key studios by catalog identity and tags by their case-insensitive name.
     // Keep the display labels so chips can still be removed after a catalog edit.
     var studios: [String: String] = [:]
     var tags: [String: String] = [:]
-    var isEmpty: Bool { selected.isEmpty && group == .all && qualities.isEmpty && studios.isEmpty && tags.isEmpty }
+    var isEmpty: Bool { selected.isEmpty && group == .all && qualities.isEmpty && orientations.isEmpty && studios.isEmpty && tags.isEmpty }
 
     func includes(_ tag: CatalogTag, term: String) -> Bool {
         (!selected.contains(.populated) || !tag.memberIDs.isEmpty)
@@ -65,14 +66,18 @@ struct CollectionFilters: Equatable {
               !selected.contains(.available) || entry.availability == .available,
               !selected.contains(.unplayed) || entry.playCount == 0,
               qualities.isEmpty || qualities.contains(entry.videoInfo?.quality ?? "Unknown"),
+              orientations.isEmpty || orientations.contains(entry.orientation),
               tags.isEmpty || entry.tags.contains(where: { tags[$0.lowercased()] != nil }) else { return false }
         if studios.isEmpty && term.isEmpty { return true }
-        let studio = directory.studio(for: entry)
-        guard studios.isEmpty || studios[studio.id] != nil else { return false }
+        let assigned = directory.browsingStudios(for: entry)
+        guard studios.isEmpty || assigned.contains(where: { studios[$0.id] != nil }) else { return false }
         guard !term.isEmpty else { return true }
-        let fields = [entry.title, entry.match?.alternativeTitle, entry.filename, studio.name,
-                      studio.creator?.platform, studio.creator?.handle.map { "@" + $0 }]
+        let fields = [entry.title, entry.match?.alternativeTitle, entry.filename]
         return fields.contains { $0?.localizedCaseInsensitiveContains(term) == true }
+            || assigned.contains { studio in
+                [studio.name, studio.creator?.platform, studio.creator?.handle.map { "@" + $0 }]
+                    .contains { $0?.localizedCaseInsensitiveContains(term) == true }
+            }
             || entry.tags.contains { $0.localizedCaseInsensitiveContains(term) }
             || entry.match?.performers.contains { $0.name.localizedCaseInsensitiveContains(term) } == true
     }
@@ -247,6 +252,9 @@ struct FilterChips: View {
             }
             ForEach(VideoFilterChoices.qualities.filter(filters.qualities.contains), id: \.self) { quality in
                 chip(quality) { filters.qualities.remove(quality) }
+            }
+            ForEach(VideoOrientation.allCases.filter(filters.orientations.contains), id: \.self) { value in
+                chip("Orientation: " + value.label) { filters.orientations.remove(value) }
             }
             ForEach(filters.studios.keys.sorted { filters.studios[$0, default: ""] < filters.studios[$1, default: ""] }, id: \.self) { id in
                 chip(filters.studios[id, default: id]) { filters.studios.removeValue(forKey: id) }

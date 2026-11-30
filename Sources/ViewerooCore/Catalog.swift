@@ -53,13 +53,14 @@ public enum CatalogError: LocalizedError {
     /// The playback session was removed from Watch History while it was still recording.
     case sessionRemoved
 
-    case duplicateTag, duplicateStudio, invalidStudioName, studioUnavailable
+    case duplicateTag, duplicateStudio, invalidStudioName, studioUnavailable, ambiguousStudio
 
     public var errorDescription: String? {
         switch self {
         case .duplicateTag: "A tag with this name already exists."
         case .duplicateStudio: "A studio with this name already exists."
         case .invalidStudioName: "Enter a studio name other than Unknown Studio."
+        case .ambiguousStudio: "Several PRDB studios share this name. Select the studio by its site ID."
         case .studioUnavailable: "Only your own studios can be changed."
         case .staleScan: "This scan was superseded."
         case .invalidPlaylistOrder: "The playlist changed. Reopen it and try again."

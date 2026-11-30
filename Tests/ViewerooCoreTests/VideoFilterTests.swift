@@ -24,6 +24,8 @@ import Testing
             try await catalog.storeVideoInfo(info, for: entry)
         }
     }
+    try catalog.setLocalOrientation(entryID: entries[0].id, value: .gay)
+    try catalog.setLocalOrientation(entryID: entries[1].id, value: .trans)
     let session = try catalog.beginSession(entryID: entries[1].id)
     try catalog.recordInterval(sessionID: session, start: 0, end: 15)
 
@@ -46,6 +48,14 @@ import Testing
     #expect(matches() == [entries[2].id])
     let choices = VideoFilterChoices(entries: snapshot.entries, directory: directory, applied: .init())
     #expect(choices.qualityCounts == ["720p": 1, "4K": 1, "Unknown": 1])
+    #expect(choices.orientationCounts == [.gay: 1, .trans: 1, .unknown: 1])
+    filters.orientations = [.gay, .trans]
+    #expect(matches().isEmpty)
+    filters = CollectionFilters(orientations: [.gay, .trans])
+    #expect(!filters.isEmpty)
+    #expect(matches() == [entries[0].id, entries[1].id])
+    filters.orientations = [.unknown]
+    #expect(matches() == [entries[2].id])
     #expect(choices.studios.count == 3)
     #expect(choices.tags.first { $0.id == "archive" }?.count == 2)
 }

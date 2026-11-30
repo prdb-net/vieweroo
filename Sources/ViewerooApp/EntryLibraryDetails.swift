@@ -7,7 +7,7 @@ struct EntryLibraryDetails: View {
     let entry: CatalogEntry
     @State private var fileExpanded = true
     @State private var showEncoding = false
-    @State private var choosingStudio = false
+    @State private var choosingStudio: StudioSelection?
     @State private var matching = false
     @State private var matchError: String?
     @State private var deleting = false
@@ -31,16 +31,19 @@ struct EntryLibraryDetails: View {
                 VStack(alignment: .leading, spacing: VSpace.unit) {
                     Text(entry.title).font(.title2.bold()).textSelection(.enabled)
                         .accessibilityAddTraits(.isHeader)
-                    let studio = model.studioDirectory.studio(for: entry)
+                    let studios = model.studioDirectory.browsingStudios(for: entry)
                     HStack {
-                        Button(studio.name) {
-                            model.browse(.studio(studio.name, siteID: studio.siteID), from: .studio(studio.name, siteID: studio.siteID))
+                        if studios.count == 1, let studio = studios.first {
+                            studioLink(studio)
+                        } else {
+                            Menu("\(studios.count) studios") {
+                                ForEach(studios) { studio in studioLink(studio) }
+                            }.fixedSize()
                         }
-                        .buttonStyle(.link)
                         if let quality = entry.videoInfo?.quality { Text(quality).foregroundStyle(.secondary) }
                         if let duration = entry.duration { Text(clockLabel(duration)).foregroundStyle(.secondary) }
                     }.font(.callout)
-                    if let account = studio.creator { CreatorProfileView(account: account) }
+                    if studios.count == 1, let account = studios.first?.creator { CreatorProfileView(account: account) }
                 }
                 Spacer()
                 Button("Close Details", systemImage: "xmark.circle.fill", action: model.goBack)
@@ -88,6 +91,18 @@ struct EntryLibraryDetails: View {
                         EntryPRDBMetadata(title: match, tagNames: model.prdbTagDirectory?.names ?? [:])
                     }
                     Divider()
+                    Picker("Orientation", selection: Binding(get: { entry.localOrientation }, set: { value in
+                        model.change("Orientation updated", entryIDs: [entry.id]) {
+                            try $0.setLocalOrientation(entryID: entry.id, value: value)
+                        }
+                    })) {
+                        Text("Use PRDB Value (\((entry.match?.orientation ?? .unknown).label))")
+                            .tag(nil as VideoOrientation?)
+                        ForEach(VideoOrientation.allCases, id: \.self) { value in
+                            Text(value.label).tag(Optional(value))
+                        }
+                    }
+                    .pickerStyle(.menu)
                     EntryTagEditor(model: model, entry: entry)
                     Divider()
                     EntryHistory(model: model, entry: entry)
@@ -111,8 +126,8 @@ struct EntryLibraryDetails: View {
             }
         }
         .disabled(savingName)
-        .sheet(isPresented: $choosingStudio) {
-            StudioDirectoryView(model: model, libraryID: entry.libraryID, entry: entry)
+        .sheet(item: $choosingStudio) { selection in
+            StudioDirectoryView(model: model, libraryID: entry.libraryID, entry: entry, selection: selection)
         }
         .sheet(isPresented: $matching) { MatchView(model: model, entry: entry) }
         .alert("Remove this entry?", isPresented: $deleting) {
@@ -212,22 +227,37 @@ struct EntryLibraryDetails: View {
         }
     }
 
+    private func studioLink(_ studio: StudioOption) -> some View {
+        Button(studio.name) {
+            model.browse(.studio(studio.name, siteID: studio.siteID), from: .studio(studio.name, siteID: studio.siteID))
+        }.buttonStyle(.link)
+    }
+
     private var studioSection: some View {
         VStack(alignment: .leading, spacing: VSpace.tight) {
             HStack {
-                Text("Studio").font(.headline)
+                Text("Studios").font(.headline)
                 Spacer()
-                IconActionButton(.edit, "Choose Studio…") { choosingStudio = true }
+                IconActionButton(.edit, "Choose Primary Studio…") { choosingStudio = .primary }
+                IconActionButton(.add, "Add Studio…") { choosingStudio = .additional }
             }
 
-            if let manual = entry.manualStudio {
-                MetadataChip(name: manual, removeLabel: "Use Automatic Studio") {
-                    model.change("Using automatic studio") { try $0.setManualStudio(entryID: entry.id, name: nil) }
-                }
-            } else {
+            let directory = model.studioDirectory
+            let primaryID = directory.studio(for: entry).id
+            let additions = Set(entry.additionalStudios.map { directory.resolve(name: $0.name, siteID: $0.siteID).id })
+            ForEach(directory.browsingStudios(for: entry)) { studio in
                 HStack(spacing: VSpace.tight) {
-                    MetadataChip(name: entry.studio ?? "Unknown Studio")
-                    Text("Automatic").font(.callout).foregroundStyle(.secondary)
+                    if additions.contains(studio.id) || (studio.id == primaryID && entry.manualStudio != nil) {
+                        MetadataChip(name: studio.name, removeLabel: "Remove studio \(studio.name)") {
+                            model.change("Studio assignment removed") { try $0.removeStudio(entryID: entry.id, studioID: studio.id) }
+                        }
+                    } else {
+                        MetadataChip(name: studio.name)
+                    }
+                    if studio.id == primaryID {
+                        Text(entry.manualStudio == nil ? "Automatic" : "Primary").font(.callout).foregroundStyle(.secondary)
+                    }
+                    if let account = studio.creator { CreatorProfileView(account: account) }
                 }
             }
         }
