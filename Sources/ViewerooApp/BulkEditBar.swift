@@ -7,7 +7,7 @@ struct BulkEditBar: View {
     let visibleIDs: [Int64]
     let shortcutsEnabled: Bool
     @State private var editingTags = false
-    @State private var choosingStudio = false
+    @State private var choosingStudio: StudioSelection?
     @State private var historyRemoval: [Int64] = []
     @State private var saving = false
 
@@ -17,7 +17,7 @@ struct BulkEditBar: View {
     var body: some View {
         let ids = targets
         SelectionActionBar(title: model.collectionTitle, selection: $selection, visibleIDs: visibleIDs, count: ids.count,
-                           shortcutsEnabled: shortcutsEnabled && !editingTags && !choosingStudio && historyRemoval.isEmpty) {
+                           shortcutsEnabled: shortcutsEnabled && !editingTags && choosingStudio == nil && historyRemoval.isEmpty) {
             editActions(ids)
         }
         .alert("Remove from Watch History?", isPresented: Binding(
@@ -34,10 +34,13 @@ struct BulkEditBar: View {
                 await apply(.addTags(tags), to: ids)
             }
         }
-        .sheet(isPresented: $choosingStudio) {
+        .sheet(item: $choosingStudio) { selection in
             if let library = model.libraryID {
-                StudioDirectoryView(model: model, libraryID: library, videoCount: ids.count) { name, siteID in
-                    await apply(.studio(name: name, siteID: siteID), to: ids)
+                StudioDirectoryView(model: model, libraryID: library, selection: selection, videoCount: ids.count) { name, siteID in
+                    if selection == .additional, let name {
+                        return await apply(.addStudio(name: name, siteID: siteID), to: ids)
+                    }
+                    return await apply(.studio(name: name, siteID: siteID), to: ids)
                 }
             }
         }
@@ -89,7 +92,10 @@ struct BulkEditBar: View {
         .fixedSize()
         .disabled(model.playlists.isEmpty)
         Button("Add Tags…") { editingTags = true }
-        Button("Set Studio…") { choosingStudio = true }
+        Menu("Studios") {
+            Button("Add Studio…") { choosingStudio = .additional }
+            Button("Set Primary Studio…") { choosingStudio = .primary }
+        }.fixedSize()
     }
 
     /// Returns nil when the edit was saved, otherwise the reason to show at the control.
@@ -117,10 +123,16 @@ struct BulkEditBar: View {
         case .removeHistory: text = "Removed \(videos) from Watch History"
         case .removeTag: text = "Removed tag from \(videos)"
         case .addTags: text = count > 0 ? "Tagged \(videos)" : "Tags already applied"
+        case .addStudio: text = count > 0 ? "Added studio to \(videos)" : "Studio already assigned"
         case .studio(nil, nil): text = count > 0 ? "\(videos) use their automatic studio" : "Already using the automatic studio"
         case .studio: text = count > 0 ? "Studio set for \(videos)" : "Studio already set"
         }
-        if case .studio = edit, count > 0 { model.recognizeStudios() }
+        if count > 0 {
+            switch edit {
+            case .studio, .addStudio: model.recognizeStudios()
+            default: break
+            }
+        }
         model.notice = ActionNotice(text: text, kind: .success, undo: count > 0 ? receipt : nil)
         return nil
     }

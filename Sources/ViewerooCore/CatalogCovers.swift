@@ -57,7 +57,7 @@ extension Catalog {
         return try database.write { db in
             if case let .studio(libraryID, studioID) = collection {
                 guard custom, let entry = try Self.fetchEntry(db, id: entryID), entry.libraryID == libraryID,
-                      try StudioDirectory(Self.studioOptions(db, libraryID: libraryID)).studio(for: entry).id == studioID
+                      try StudioDirectory(Self.studioOptions(db, libraryID: libraryID)).browsingStudios(for: entry).contains(where: { $0.id == studioID })
                 else { throw CatalogError.invalidValue }
                 try db.execute(sql: """
                     INSERT INTO studioCover(libraryID,studioID,entryID,time,image,revision) VALUES (?,?,?,?,?,?)

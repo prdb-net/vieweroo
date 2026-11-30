@@ -35,10 +35,7 @@ final class LibraryModel {
     // LibraryScanning.swift and LibraryLookups.swift. Views read it.
     /// Every background task of the open library. Replaced when the library session ends.
     @ObservationIgnored var work = LibraryWork()
-    @ObservationIgnored var scanQueue: [CatalogSource] = []
-    @ObservationIgnored var scanningSourceID: Int64?
-    @ObservationIgnored var refreshRequested = false
-    @ObservationIgnored var scanToken = UUID()
+    var scans: [Int64: LibraryScan] = [:]
     @ObservationIgnored var panel: NSOpenPanel?
     @ObservationIgnored var previewToken = UUID()
     var phase = Gate.starting
@@ -97,8 +94,8 @@ final class LibraryModel {
     private static let cinemaCountKey = "cinemaRecommendationCount"
     private static let cinemaSuggestionsKey = "showsCinemaSuggestions"
     var playing: Bool { mainPlayer.entryID != nil }
-    var scanBusy = false
-    var scanningFolder: String?
+    var scanBusy: Bool { libraryID.map { scans[$0] != nil } ?? false }
+    var scanningFolder: String? { libraryID.flatMap { scans[$0]?.current?.url.lastPathComponent } }
     var lookupActivity: String?
     var previews = PreviewProgress()
     var subscriptionRequired = false
@@ -201,10 +198,13 @@ final class LibraryModel {
                         self.catalogAPIError = "Couldn’t start the local catalog API. Check whether its port is in use and retry."
                     }
                 }
-            } changed: { [weak self] change in
+            } changed: { [weak self, weak server] change in
                 Task { @MainActor in
                     guard let self, self.phase == .ready, self.catalog === catalog else { return }
                     switch change {
+                    case .refresh(let library, let sources):
+                        guard let server, self.catalogServer === server else { return }
+                        self.scan(sources, in: library, requested: true, viaAPI: true)
                     case .metadata(let library):
                         guard self.libraryID == library else { return }
                         self.editRevision &+= 1
@@ -245,22 +245,22 @@ final class LibraryModel {
         notice = nil
         work.cancel()
         work = LibraryWork()
-        scanToken = UUID()
+        if let libraryID, scans[libraryID]?.viaAPI == false {
+            scans.removeValue(forKey: libraryID)?.task?.cancel()
+        }
         previewToken = UUID()
         automaticCovers = nil
         mainPlayer.stop()
         closeSecondPlayer(refresh: false)
         panel?.cancel(nil); panel = nil
         recordedEntryIDs.removeAll()
-        scanQueue.removeAll()
-        scanningSourceID = nil
-        refreshRequested = false
-        scanBusy = false; scanningFolder = nil; lookupStatus = nil
+        lookupStatus = nil
         previews = PreviewProgress(); lookupActivity = nil
     }
 
     func conceal(_ gate: Gate) {
         stopCatalogAPI()
+        cancelScans()
         stopWork()
         ArtworkCache.shared.removeAll()
         phase = gate
@@ -302,7 +302,7 @@ final class LibraryModel {
                     if changed { await reload()?.value } else { await initialLoad?.value }
                     guard work === stamp, !Task.isCancelled else { return }
                     let pending = sources.filter { $0.online && $0.scanPending }
-                    if !pending.isEmpty { scan(pending) } else if !scanBusy { generatePreviews() }
+                    if !pending.isEmpty { scan(pending, in: id) } else if !scanBusy { generatePreviews() }
                 } catch { if work === stamp, !Task.isCancelled { message = error.localizedDescription } }
             }
         }
@@ -331,8 +331,8 @@ final class LibraryModel {
     private func chooseLanding() {
         guard shelf == .studios, !history.canGoBack, detailID == nil, query.isEmpty, !entries.isEmpty else { return }
         var identified = Set<String>()
-        for entry in entries where entry.studio != nil {
-            identified.insert(studioDirectory.studio(for: entry).id)
+        for entry in entries {
+            identified.formUnion(studioDirectory.assignedStudios(for: entry).map(\.id))
             if identified.count > 1 { return }
         }
         visit = BrowseVisit(shelf: .all)
@@ -639,6 +639,7 @@ final class LibraryModel {
     func deleteLibrary() {
         guard let libraryID else { return }
         let deleted = change("Library deleted") { db in
+            scans.removeValue(forKey: libraryID)?.task?.cancel()
             stopWork()
             try db.deleteLibrary(libraryID)
             var landings = preferences.dictionary(forKey: Self.landingKey) as? [String: String] ?? [:]

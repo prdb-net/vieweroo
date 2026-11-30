@@ -41,6 +41,19 @@ public enum LibraryJobs {
         }
     }
 
+    /// Make newly scanned files discoverable by local hash even when PRDB is offline
+    /// or its matching worker belongs to a different library.
+    package static func cacheMissingHashes(libraryID: Int64, catalog: Catalog) async throws {
+        try await pendingBatches(libraryID: libraryID, catalog: catalog, availableOnly: true,
+                                 matching: "hash IS NULL AND fileSize >= 131072") { batch in
+            for entry in batch {
+                try Task.checkCancellation()
+                guard let hash = try? OSHash.compute(url: entry.url) else { continue }
+                try catalog.setHash(entryID: entry.id, hash: hash, fileSize: entry.fileSize, modified: entry.modified)
+            }
+        }
+    }
+
     public enum StudioScope: Sendable {
         /// Entries that still await their PRDB lookup. Their guess is replaced.
         case pending

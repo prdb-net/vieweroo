@@ -385,7 +385,7 @@ struct BrowserView: View {
         if entry.playbackFailure != nil { return "Playback unavailable" }
         if model.shelf == .frequent { return nil }
         // "Unknown Studio" under every tile of an unmatched library says nothing. Show what is known.
-        let known = [entry.studio, entry.videoInfo?.quality].compactMap { $0 }
+        let known = model.studioDirectory.assignedStudios(for: entry).map(\.name) + [entry.videoInfo?.quality].compactMap { $0 }
         return known.isEmpty ? nil : known.joined(separator: " · ")
     }
     private func move(_ entry: CatalogEntry, by delta: Int, among visible: [CatalogEntry], playlist: Int64) {

@@ -111,7 +111,7 @@ package struct TestLibraryAPI: Sendable {
                                platformTitle: site.platformTitle, accountHandle: site.accountHandle,
                                id: video.id, title: video.title, siteId: site.id, siteTitle: site.title,
                                actors: video.actors, alternativeTitle: video.alternativeTitle,
-                               durationSeconds: video.durationSeconds, tags: video.tags)
+                               durationSeconds: video.durationSeconds, tags: video.tags, orientation: video.orientation)
             }
             let page = min(rows.count + 1, max(1, Int(parameter("Page") ?? "") ?? 1))
             let size = min(100, max(1, Int(parameter("PageSize") ?? "") ?? 20))

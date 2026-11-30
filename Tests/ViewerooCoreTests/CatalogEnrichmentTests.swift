@@ -80,7 +80,8 @@ import Testing
     let source = try catalog.addSource(libraryID: 1, url: root)
     let scanner = CatalogScanner(catalog: catalog)
     try scanner.scan(source: source)
-    try catalog.confirmMatch(entryID: 1, title: .init(id: "p1", title: "Original"))
+    #expect(try catalog.entry(1)?.orientation == .unknown)
+    try catalog.confirmMatch(entryID: 1, title: .init(id: "p1", title: "Original", orientation: .straight))
     let api = CatalogAPI(catalog: catalog)
     let route = "/v1/libraries/1/entries/1"
     func call(_ method: String, _ route: String, _ json: [String: Any] = [:]) throws -> CatalogResponse {
@@ -93,12 +94,14 @@ import Testing
     #expect(try call("PATCH", "/v1/libraries/2/entries/1", ["revision": revision(), "title": "Wrong"]).status == "404 Not Found")
     let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
     let patch: [String: Any] = ["revision": try revision(), "title": "Local", "description": "Imported notes",
-                                "studio": "Meadow", "poster": png, "addTags": ["New", "new"]]
+                                "studio": "Meadow", "orientation": "trans", "poster": png, "addTags": ["New", "new"]]
     #expect(try call("PATCH", route, patch).status == "200 OK")
     try scanner.scan(source: source)
     let reopened = try Catalog(path: path)
     let saved = try #require(try reopened.entry(1))
     #expect(saved.title == "Local" && saved.match?.id == "p1" && saved.filename == "Spring.mov")
+    #expect(saved.orientation == .trans && saved.localOrientation == .trans)
+    #expect(try reopened.entry(2)?.orientation == .unknown)
     #expect(saved.localDescription == "Imported notes" && saved.studio == "Meadow")
     #expect(Set(saved.tags) == ["Original", "New"])
     #expect(try reopened.importedPoster(entryID: 1)?.isEmpty == false)
@@ -107,7 +110,7 @@ import Testing
     #expect(try call("POST", "/v1/libraries/1/studios", ["name": "other"]).status == "409 Conflict")
     let options = try call("GET", "/v1/libraries/2/studios")
     #expect(String(decoding: options.data, as: UTF8.self) == "[]")
-    for badField: [String: Any] in [["siteID": "unknown"], ["poster": "invalid"], ["addTags": [5]], ["typo": "x"]] {
+    for badField: [String: Any] in [["orientation": "other"], ["orientation": 1], ["siteID": "unknown"], ["poster": "invalid"], ["addTags": [5]], ["typo": "x"]] {
         let json = try ["revision": revision(), "title": "Rollback"].merging(badField) { _, new in new }
         #expect(try call("PATCH", route, json).status == "400 Bad Request")
         #expect(try catalog.entry(1)?.title == "Local")
@@ -115,6 +118,14 @@ import Testing
     try catalog.saveStudios([.init(id: "p2", name: "Shared Studio")])
     #expect(try call("PATCH", route, ["revision": revision(), "siteID": "p2"]).status == "200 OK")
     #expect(try catalog.entry(1)?.manualSiteID == "p2")
+    let staleOrientation = try revision()
+    try catalog.setLocalOrientation(entryID: 1, value: .unknown)
+    #expect(try call("PATCH", route, ["revision": staleOrientation, "orientation": "gay"]).status == "409 Conflict")
+    let read = try #require(JSONSerialization.jsonObject(with: call("GET", route).data) as? [String: Any])
+    #expect(read["orientation"] as? String == "unknown" && read["localOrientation"] as? String == "unknown")
+    let reset = try call("PATCH", route, ["revision": revision(), "orientation": NSNull()])
+    let inherited = try #require(JSONSerialization.jsonObject(with: reset.data) as? [String: Any])
+    #expect(inherited["orientation"] as? String == "straight" && inherited["localOrientation"] == nil)
     let null = NSNull()
     #expect(try call("PATCH", route, ["revision": revision(), "title": null, "poster": null, "studio": null]).status == "200 OK")
     #expect(try catalog.entry(1)?.title == "Original" && catalog.entry(1)?.localDescription == "Imported notes")

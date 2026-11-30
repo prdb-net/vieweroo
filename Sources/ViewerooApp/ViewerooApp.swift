@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         model?.stopCatalogAPI()
+        model?.cancelScans()
         model?.mainPlayer.stop()
         model?.closeSecondPlayer(refresh: false)
     }

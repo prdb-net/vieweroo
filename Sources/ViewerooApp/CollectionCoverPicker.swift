@@ -18,7 +18,7 @@ struct CollectionCoverPicker: View {
     private var entries: [CatalogEntry] {
         switch collection.id {
         case let .studio(_, studioID):
-            return model.entries.filter { model.studioDirectory.studio(for: $0).id == studioID }
+            return model.entries.filter { model.studioDirectory.browsingStudios(for: $0).contains { $0.id == studioID } }
         case .tag:
             let members = Set(collection.memberIDs)
             return model.entries.filter { members.contains($0.id) }

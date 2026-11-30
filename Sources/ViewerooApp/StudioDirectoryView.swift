@@ -6,11 +6,17 @@ private enum StudioEdit: Identifiable, Hashable {
     var id: Self { self }
 }
 
+enum StudioSelection: Identifiable {
+    case primary, additional
+    var id: Self { self }
+}
+
 struct StudioDirectoryView: View {
     let model: LibraryModel
     let libraryID: Int64
     var entry: CatalogEntry?
     /// Assigns the chosen studio to a selection of videos. No studio returns them to automatic assignment.
+    var selection: StudioSelection = .primary
     var videoCount = 0
     /// Returns nil when the studio was saved, otherwise the reason.
     var choose: ((_ name: String?, _ siteID: String?) async -> String?)?
@@ -29,13 +35,11 @@ struct StudioDirectoryView: View {
 
     var body: some View {
         let platformNames = model.studioPlatforms
-        let members = managing ? Dictionary(grouping: model.entries) { model.studioDirectory.studio(for: $0).id } : [:]
-        let counts = members.mapValues(\.count)
+        let tiles = managing ? model.studioTiles : [:]
+        let counts = tiles.mapValues(\.count)
         let directoryIDs = Set(model.studioOptions.map(\.id))
-        let localGroups = members.compactMap { key, videos -> StudioOption? in
-            guard !directoryIDs.contains(key), let first = videos.first else { return nil }
-            return model.studioDirectory.studio(for: first)
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let localGroups = tiles.values.map(\.studio).filter { !directoryIDs.contains($0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let matches = model.studioOptions.filter { filters.includes($0, favorites: model.favoriteStudioIDs, term: term) }
         let localMatches = localGroups.filter { filters.includes($0, favorites: model.favoriteStudioIDs, term: term) }
         let groups = Dictionary(grouping: matches, by: { $0.creator?.platform })
@@ -43,7 +47,7 @@ struct StudioDirectoryView: View {
             !model.studioOptions.contains { $0.name.caseInsensitiveCompare(term) == .orderedSame }
         VStack(alignment: .leading, spacing: VSpace.control) {
             HStack {
-                Text(managing ? "Manage Studios" : "Choose Studio").font(.title2.bold())
+                Text(managing ? "Manage Studios" : selection == .additional ? "Add Studio" : "Choose Primary Studio").font(.title2.bold())
                 if choose != nil {
                     Text(videoCount == 1 ? "1 video" : "\(videoCount) videos").foregroundStyle(.secondary)
                 }
@@ -76,7 +80,7 @@ struct StudioDirectoryView: View {
             }
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
-                if choose != nil {
+                if choose != nil && selection == .primary {
                     Button("Use Automatic Studio") { assign(nil) }
                         .help("Remove the manual studio from the selected videos")
                 }
@@ -118,7 +122,7 @@ struct StudioDirectoryView: View {
             Button("Delete Studio", role: .destructive) {
                 model.deleteStudio(studio.name, in: libraryID) { error = $0 }
             }
-        } message: { _ in Text("Videos assigned to this studio will use their automatic studio again.") }
+        } message: { _ in Text("This removes the studio from its videos in this library.") }
         .onChange(of: query) { error = nil }
     }
 
@@ -132,7 +136,7 @@ struct StudioDirectoryView: View {
                                 HStack {
                                     Text(studio.name)
                                     Spacer()
-                                    if let entry, entry.manualStudio != nil, model.studioDirectory.studio(for: entry).id == studio.id {
+                                    if isSelected(studio) {
                                         Image(systemName: "checkmark")
                                     }
                                 }.contentShape(Rectangle())
@@ -173,6 +177,12 @@ struct StudioDirectoryView: View {
         }
     }
 
+    private func isSelected(_ studio: StudioOption) -> Bool {
+        guard let entry else { return false }
+        if selection == .primary { return model.studioDirectory.studio(for: entry).id == studio.id }
+        return model.studioDirectory.assignedStudios(for: entry).contains { $0.id == studio.id }
+    }
+
     private func reveal(_ name: String) {
         error = nil
         if !term.isEmpty && !name.localizedCaseInsensitiveContains(term) { query = name }
@@ -188,7 +198,11 @@ struct StudioDirectoryView: View {
                 if let failure { error = failure.isEmpty ? nil : failure } else { dismiss() }
             }
         } else if let entry, model.change("Studio updated", onFailure: { error = $0 }, {
-            try $0.setManualStudio(entryID: entry.id, name: name, siteID: siteID)
+            if selection == .additional, let name {
+                try $0.addStudio(entryID: entry.id, name: name, siteID: siteID)
+            } else {
+                try $0.setManualStudio(entryID: entry.id, name: name, siteID: siteID)
+            }
         }) {
             // A newly created name can also claim the folders of other videos.
             model.recognizeStudios()

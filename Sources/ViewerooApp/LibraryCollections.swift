@@ -53,7 +53,7 @@ extension Shelf {
 
 struct StudioTile: Identifiable {
     let studio: StudioOption
-    let count: Int
+    var count: Int
     let cover: CatalogEntry?
     var id: String { studio.id }
 }
@@ -82,20 +82,30 @@ extension LibraryModel {
     var studioPlatforms: [String] { Set(studioOptions.compactMap { $0.creator?.platform }).sorted() }
 
     func coverCollection(for studio: StudioOption, in libraryID: Int64) -> CoverCollection {
-        let members = entries.lazy.filter { self.studioDirectory.studio(for: $0).id == studio.id }.map(\.id)
+        let members = entries.lazy.filter { self.studioDirectory.browsingStudios(for: $0).contains { $0.id == studio.id } }.map(\.id)
         return CoverCollection(studio: studio, libraryID: libraryID, memberIDs: Array(members), cover: studioCovers[studio.id])
     }
 
+    var studioTiles: [String: StudioTile] {
+        var tiles: [String: StudioTile] = [:]
+        for entry in entries {
+            for studio in studioDirectory.browsingStudios(for: entry) {
+                tiles[studio.id, default: StudioTile(studio: studio, count: 0, cover: entry)].count += 1
+            }
+        }
+        for studio in studioOptions where studio.isCustom && tiles[studio.id] == nil {
+            tiles[studio.id] = StudioTile(studio: studio, count: 0, cover: nil)
+        }
+        return tiles
+    }
+
     var visibleStudios: [StudioTile] {
-        let groups = Dictionary(grouping: entries) { studioDirectory.studio(for: $0).id }
-        var options = groups.compactMapValues { $0.first.map(studioDirectory.studio(for:)) }
-        for studio in studioOptions where studio.isCustom { options[studio.id] = studio }
         let term = searchTerm
-        return options.values.filter { visit.filters.includes($0, favorites: favoriteStudioIDs, term: term) }
+        return studioTiles.values.filter { visit.filters.includes($0.studio, favorites: favoriteStudioIDs, term: term) }
             .sorted {
-                let order = $0.name.localizedStandardCompare($1.name)
+                let order = $0.studio.name.localizedStandardCompare($1.studio.name)
                 return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
-            }.map { StudioTile(studio: $0, count: groups[$0.id]?.count ?? 0, cover: groups[$0.id]?.first) }
+            }
     }
 
     /// Views read this several times per update and on every hover or scroll change.
@@ -181,11 +191,8 @@ extension LibraryModel {
                 ($0.weightedPlays, $0.watchTime) > ($1.weightedPlays, $1.watchTime)
             }
         case let .studio(name, siteID):
-            return entries.filter {
-                let studio = studioDirectory.studio(for: $0)
-                if let siteID { return studio.siteID == siteID }
-                return studio.siteID == nil && studio.name.caseInsensitiveCompare(name) == .orderedSame
-            }
+            let id = StudioOption(name: name, isCustom: false, siteID: siteID).id
+            return entries.filter { studioDirectory.browsingStudios(for: $0).contains { $0.id == id } }
         case let .performer(person): return entries.filter { $0.match?.performers.contains { $0.id == person.id } == true }
         case .playlist:
             let byID = Dictionary(uniqueKeysWithValues: entries.map { ($0.id, $0) })

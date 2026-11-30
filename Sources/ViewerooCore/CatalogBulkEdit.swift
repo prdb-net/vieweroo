@@ -7,6 +7,7 @@ public enum BulkVideoEdit: Sendable {
     case addToPlaylist(Int64)
     case removeFromPlaylist(Int64)
     case addTags([String])
+    case addStudio(name: String, siteID: String?)
     case removeTag(Int64)
     case removeHistory
     /// A site identity, a studio name, or neither to return to automatic assignment.
@@ -26,6 +27,7 @@ public struct BulkEditReceipt: Sendable {
         case playlist(Int64)
         case removedPlaylistItem(RemovedCover?)
         case tags([Int64])
+        case addedStudio(Int64)
         case removedTag(id: Int64, assignment: Int64, cover: RemovedCover?)
         case history([RemovedPlaybackSession])
         case studio(previousName: String?, previousSiteID: String?, appliedName: String?, appliedSiteID: String?)
@@ -80,12 +82,19 @@ extension Catalog {
                 case .removeHistory:
                     let sessions = try Self.removeHistory(db, entryID: id)
                     if !sessions.isEmpty { receipt.changes[id] = .history(sessions) }
+                case let .addStudio(name, siteID):
+                    guard let entry = try Self.fetchEntry(db, id: id) else { throw CatalogError.invalidValue }
+                    if let assignment = try Self.addStudios(db, entry: entry, additions: [.init(name: name, siteID: siteID)]).first {
+                        try Self.reconcileStudioCovers(db, entryID: id)
+                        receipt.changes[id] = .addedStudio(assignment)
+                    }
                 case let .studio(name, siteID):
                     let previousName: String? = row["manualStudio"], previousSite: String? = row["manualSiteID"]
                     try Self.setManualStudio(db, libraryID: libraryID, entryID: id, name: name, siteID: siteID)
                     let saved = try Row.fetchOne(db, sql: "SELECT manualStudio, manualSiteID FROM entry WHERE id = ?", arguments: [id])
                     let appliedName: String? = saved?["manualStudio"], appliedSite: String? = saved?["manualSiteID"]
                     if appliedName != previousName || appliedSite != previousSite {
+                        try Self.reconcileStudioCovers(db, entryID: id)
                         receipt.changes[id] = .studio(previousName: previousName, previousSiteID: previousSite,
                                                       appliedName: appliedName, appliedSiteID: appliedSite)
                     }
@@ -125,6 +134,9 @@ extension Catalog {
                                    arguments: [receipt.libraryID, playlistID, id])
                 case let .history(sessions):
                     try Self.restoreHistory(db, sessions: sessions, entryID: id, libraryID: receipt.libraryID)
+                case let .addedStudio(assignment):
+                    try db.execute(sql: "DELETE FROM entryStudio WHERE entryID = ? AND id = ?", arguments: [id, assignment])
+                    if db.changesCount > 0 { try Self.reconcileStudioCovers(db, entryID: id) }
                 case let .studio(previousName, previousSite, appliedName, appliedSite):
                     // Only while the batch's assignment is still in place.
                     try db.execute(sql: """

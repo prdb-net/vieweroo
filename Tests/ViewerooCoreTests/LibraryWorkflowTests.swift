@@ -814,12 +814,37 @@ func until(timeout: Duration = .seconds(12), _ condition: @MainActor () -> Bool,
     let media = root.appending(path: "Media")
     try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
     let originalFile = media.appending(path: "Colors.mp4")
+    await model.work[.availability]?.value
+    for id in [first, second.id] {
+        let source = try catalog.addSource(libraryID: id, url: media)
+        try CatalogScanner(catalog: catalog).scan(source: source)
+    }
     try await writeColorMovie(to: originalFile)
-    let firstSource = try catalog.addSource(libraryID: first, url: media)
-    try CatalogScanner(catalog: catalog).scan(source: firstSource)
-    let source = try catalog.addSource(libraryID: second.id, url: media)
-    try CatalogScanner(catalog: catalog).scan(source: source)
+    // A valid MP4 padding box makes the playable fixture large enough for OSHash.
+    var movie = try Data(contentsOf: originalFile)
+    movie.append(contentsOf: [0, 2, 0, 0, 0x66, 0x72, 0x65, 0x65])
+    movie.append(Data(count: 131072 - 8))
+    try movie.write(to: originalFile)
+    let hash = try #require(try OSHash.compute(url: originalFile))
+    let refresh = "/libraries/\(second.id)/refresh"
+    #expect(try await request(refresh, nil, method: "POST", json: [:]).0 == 401)
+    #expect(try await request(refresh, key, method: "POST", json: ["path": "Other"]).0 == 400)
+    #expect(try await request("/libraries/99999/refresh", key, method: "POST", json: [:]).0 == 404)
+    for _ in 0..<2 {
+        let (status, body) = try await request(refresh, key, method: "POST", json: [:])
+        #expect(status == 202)
+        #expect(try JSONDecoder().decode([String: Int64].self, from: body) == ["libraryID": second.id])
+    }
+    try await until { (try? catalog.entries(libraryID: second.id).first?.hash) == hash && model.scans[second.id] == nil }
+    #expect(model.libraryID == first)
+    #expect(try catalog.entries(libraryID: first).isEmpty)
+    let matches = try await request("/libraries/\(second.id)/entries?osHash=\(hash)&fileSize=\(movie.count)", key)
+    let page = try #require(JSONSerialization.jsonObject(with: matches.1) as? [String: Any])
+    let records = try #require(page["entries"] as? [[String: Any]])
     let entry = try #require(try catalog.entries(libraryID: second.id).first)
+    #expect(records.compactMap { $0["id"] as? Int64 } == [entry.id])
+    #expect(try await request("/libraries/\(first)/refresh", key, method: "POST", json: [:]).0 == 202)
+    try await until { model.entries.first?.hash == hash && !model.scanBusy }
     let route = "/libraries/\(second.id)/entries/\(entry.id)"
     func revision(of route: String) async throws -> String {
         let (_, body) = try await request(route, key)

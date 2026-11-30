@@ -261,6 +261,26 @@ extension Catalog {
                 WHERE hash IS NOT NULL
                 """)
         }
+        migrator.registerMigration("video-orientation-v23") { db in
+            try db.execute(sql: """
+                ALTER TABLE entry ADD COLUMN localOrientation TEXT
+                CHECK (localOrientation IN ('straight', 'trans', 'gay', 'unknown'))
+                """)
+        }
+        migrator.registerMigration("additional-studios-v24") { db in
+            // The primary studio keeps its existing manual or automatic assignment.
+            try db.execute(sql: """
+                CREATE TABLE entryStudio (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    entryID INTEGER NOT NULL REFERENCES entry ON DELETE CASCADE,
+                    name TEXT NOT NULL COLLATE swiftCaseInsensitiveCompare,
+                    siteID TEXT
+                );
+                CREATE INDEX entry_studio_order ON entryStudio(entryID, id);
+                CREATE UNIQUE INDEX entry_studio_name ON entryStudio(entryID, name) WHERE siteID IS NULL;
+                CREATE UNIQUE INDEX entry_studio_site ON entryStudio(entryID, siteID) WHERE siteID IS NOT NULL;
+                """)
+        }
         return migrator
     }
 }

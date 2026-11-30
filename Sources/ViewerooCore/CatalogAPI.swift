@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 
 package enum CatalogAPIChange: Sendable {
+    case refresh(libraryID: Int64, sources: [CatalogSource])
     case metadata(libraryID: Int64)
     case renamed(affectedEntries: [Int64: Set<Int64>])
 }
@@ -71,6 +72,16 @@ struct CatalogAPI {
         if parts.count == 2, method == "GET" { return try CatalogResponse(catalog.libraries()) }
         guard parts.count >= 4, let library = Int64(parts[2]), library > 0 else { throw EnrichmentError.missing }
         switch (method, parts[3], parts.count) {
+        case ("POST", "refresh", 4):
+            guard let fields = try JSONSerialization.jsonObject(with: body) as? [String: Any], fields.isEmpty else {
+                throw CatalogError.invalidValue
+            }
+            let sources = try catalog.database.read { db in
+                try Catalog.requireLibrary(db, library)
+                return try Catalog.fetchSources(db, libraryID: library)
+            }
+            return try CatalogResponse(["libraryID": library], status: "202 Accepted",
+                                       change: .refresh(libraryID: library, sources: sources))
         case ("GET", "entries", 4):
             var after: Int64 = 0, limit = 100
             var osHash: String?
@@ -135,7 +146,7 @@ struct CatalogAPI {
                   let basename = fields["basename"] else { throw CatalogError.invalidValue }
             let renamed = try catalog.renameFile(entryID: id, libraryID: library, revision: revision, basename: basename)
             let change: CatalogAPIChange? = renamed.affectedEntries.isEmpty ? nil : .renamed(affectedEntries: renamed.affectedEntries)
-            return try CatalogResponse(APIEntry(renamed.entry), change: change)
+            return try CatalogResponse(renamed.entry, change: change)
         default: throw EnrichmentError.missing
         }
     }

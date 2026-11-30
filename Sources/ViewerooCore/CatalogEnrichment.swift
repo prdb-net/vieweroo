@@ -10,8 +10,8 @@ struct APIEntry: Encodable {
     let fileSize: Int64
     let osHash: String?
 
-    init(_ entry: CatalogEntry) throws {
-        metadata = try APIEntryMetadata(entry)
+    init(_ entry: CatalogEntry, directory: StudioDirectory) throws {
+        metadata = try APIEntryMetadata(entry, directory: directory)
         fileSize = entry.fileSize
         osHash = entry.hash.flatMap { UInt64($0, radix: 16) }.map { String(format: "%016llx", $0) }
     }
@@ -31,19 +31,33 @@ struct APIEntryMetadata: Encodable {
     let id, libraryID: Int64
     let filename, title: String
     let localTitle, description, studio, manualStudio, siteID, prdbTitleID, posterRevision: String?
+    let orientation: VideoOrientation
+    let localOrientation: VideoOrientation?
+    struct StudioIdentity: Encodable {
+        let name: String
+        let siteID: String?
+    }
+
+    let studioAssignments: [StudioIdentity]
+    let studios: [String]
     let tags: [String]
     private(set) var revision: String?
 
-    init(_ entry: CatalogEntry) throws {
+    init(_ entry: CatalogEntry, directory: StudioDirectory) throws {
         id = entry.id
         libraryID = entry.libraryID
         filename = entry.filename
         title = entry.title
         localTitle = entry.localTitle
+        orientation = entry.orientation
+        localOrientation = entry.localOrientation
         description = entry.localDescription
-        studio = entry.studio
+        let assignments = directory.assignedStudios(for: entry)
+        studioAssignments = assignments.map { StudioIdentity(name: $0.name, siteID: $0.siteID) }
+        studios = assignments.map(\.name)
+        studio = assignments.first?.name
         manualStudio = entry.manualStudio
-        siteID = entry.manualSiteID ?? (entry.manualStudio == nil ? entry.match?.studio?.id : nil)
+        siteID = assignments.first?.siteID
         prdbTitleID = entry.match?.id
         posterRevision = entry.posterRevision
         tags = entry.tags.sorted()
@@ -61,11 +75,13 @@ private enum Field<Value> {
 struct EnrichmentPatch {
     let revision: String
     fileprivate let title, description, studio, siteID: Field<String>
+    fileprivate let orientation: Field<VideoOrientation>
     fileprivate let tags: [String]
+    fileprivate let studios: [StudioAddition]
     fileprivate let poster: Field<Data>
 
     init(_ body: Data) throws {
-        let allowed = ["revision", "title", "description", "studio", "siteID", "addTags", "poster"]
+        let allowed = ["revision", "title", "description", "studio", "siteID", "addTags", "addStudios", "poster", "orientation"]
         guard let fields = try JSONSerialization.jsonObject(with: body) as? [String: Any],
               fields.count > 1, fields.keys.allSatisfy(allowed.contains),
               let revision = fields["revision"] as? String, !revision.isEmpty,
@@ -77,6 +93,12 @@ struct EnrichmentPatch {
             guard let text = value as? String else { throw CatalogError.invalidValue }
             return .set(try Self.clean(text, limit: limit))
         }
+        if let value = fields["orientation"] {
+            if value is NSNull { orientation = .set(nil) }
+            else if let raw = value as? String, let category = VideoOrientation(rawValue: raw) {
+                orientation = .set(category)
+            } else { throw CatalogError.invalidValue }
+        } else { orientation = .omitted }
         title = try string("title", limit: 1024)
         description = try string("description", limit: 65536)
         studio = try string("studio", limit: 256)
@@ -85,6 +107,15 @@ struct EnrichmentPatch {
             guard let names = values as? [String], names.count <= 200 else { throw CatalogError.invalidValue }
             tags = try names.map { try Self.clean($0, limit: 256) }
         } else { tags = [] }
+        if let values = fields["addStudios"] {
+            guard let items = values as? [Any] else { throw CatalogError.invalidValue }
+            studios = try items.map { item in
+                if let name = item as? String { return .name(try Self.clean(name, limit: 256)) }
+                guard let object = item as? [String: String], object.count == 1, let id = object["siteID"]
+                else { throw CatalogError.invalidValue }
+                return .siteID(try Self.clean(id, limit: 256))
+            }
+        } else { studios = [] }
         if let value = fields["poster"] {
             if value is NSNull { poster = .set(nil) }
             else {
@@ -144,15 +175,17 @@ extension Catalog {
                 sql += " AND e.fileSize = ?"
                 arguments += [fileSize]
             }
-            return try Row.fetchAll(db, sql: sql + " ORDER BY e.id LIMIT ?", arguments: arguments + [limit])
-                .map { try APIEntry(CatalogEntry($0)) }
+            let entries = try Row.fetchAll(db, sql: sql + " ORDER BY e.id LIMIT ?", arguments: arguments + [limit]).map(CatalogEntry.init)
+            let directory = try Self.assignmentDirectory(db, entries: entries)
+            return try entries.map { try APIEntry($0, directory: directory) }
         }
     }
 
     private static func apiEntry(_ db: Database, library: Int64, id: Int64) throws -> APIEntry {
         guard let row = try Row.fetchOne(db, sql: entryQuery + " WHERE e.libraryID = ? AND e.id = ?", arguments: [library, id])
         else { throw EnrichmentError.missing }
-        return try APIEntry(CatalogEntry(row))
+        let entry = try CatalogEntry(row)
+        return try APIEntry(entry, directory: assignmentDirectory(db, entries: [entry]))
     }
 
     func apiEntry(library: Int64, id: Int64) throws -> APIEntry {
@@ -169,12 +202,24 @@ extension Catalog {
             if case let .set(value) = patch.description {
                 try db.execute(sql: "UPDATE entry SET localDescription = ? WHERE id = ?", arguments: [value, id])
             }
+            if case let .set(value) = patch.orientation {
+                try Self.setLocalOrientation(db, entryID: id, value: value)
+            }
+            var studiosChanged = false
             if case let .set(name) = patch.studio {
+                studiosChanged = true
                 try Self.setManualStudio(db, libraryID: library, entryID: id, name: name, siteID: nil)
             }
             if case let .set(site) = patch.siteID {
+                studiosChanged = true
                 try Self.setManualStudio(db, libraryID: library, entryID: id, name: nil, siteID: site)
             }
+            if !patch.studios.isEmpty {
+                guard let current = try Self.fetchEntry(db, id: id) else { throw EnrichmentError.missing }
+                let added = try Self.addStudios(db, entry: current, additions: patch.studios)
+                studiosChanged = studiosChanged || !added.isEmpty
+            }
+            if studiosChanged { try Self.reconcileStudioCovers(db, entryID: id) }
             for tag in patch.tags { _ = try Self.assignTag(db, name: tag, entryID: id, libraryID: library) }
             if case let .set(image) = patch.poster {
                 let digest = image.map { Data(SHA256.hash(data: $0)).base64EncodedString() }
@@ -187,6 +232,15 @@ extension Catalog {
             }
             return try Self.apiEntry(db, library: library, id: id).metadata
         }
+    }
+
+    package func setLocalOrientation(entryID: Int64, value: VideoOrientation?) throws {
+        try database.write { db in try Self.setLocalOrientation(db, entryID: entryID, value: value) }
+    }
+
+    private static func setLocalOrientation(_ db: Database, entryID: Int64, value: VideoOrientation?) throws {
+        try db.execute(sql: "UPDATE entry SET localOrientation = ? WHERE id = ?", arguments: [value?.rawValue, entryID])
+        guard db.changesCount == 1 else { throw CatalogError.invalidValue }
     }
 
     public func importedPoster(entryID: Int64) throws -> Data? {

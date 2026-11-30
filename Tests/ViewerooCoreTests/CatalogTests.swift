@@ -55,12 +55,12 @@ final class CatalogTests: XCTestCase {
         let pending = try await catalog.matchesMissingPRDBMetadata(libraryID: libraryID)
         XCTAssertEqual(Set(pending[id.lowercased()] ?? []), Set(entries.map(\.id)))
         try catalog.confirmMatch(entryID: entries[1].id, title: nil)
-        let replacement = PRDBTitle(id: UUID().uuidString, title: "Corrected title", tagKeys: ["different"])
+        let replacement = PRDBTitle(id: UUID().uuidString, title: "Corrected title", tagKeys: ["different"], orientation: .trans)
         try catalog.confirmMatch(entryID: entries[2].id, title: replacement)
         let olderServer = try await catalog.backfillPRDBMetadata([old], entries: pending)
         XCTAssertFalse(olderServer)
         let detail = PRDBTitle(id: id.lowercased(), title: "Server title", alternativeTitle: "Alternate",
-                               durationSeconds: 300, tagKeys: [])
+                               durationSeconds: 300, tagKeys: [], orientation: .unknown)
         let changed = try await catalog.backfillPRDBMetadata([detail], entries: pending)
         XCTAssertTrue(changed)
 
@@ -70,11 +70,49 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(updated[0].match?.alternativeTitle, "Alternate")
         XCTAssertEqual(updated[0].match?.durationSeconds, 300)
         XCTAssertEqual(updated[0].match?.tagKeys, [])
+        XCTAssertEqual(updated[0].match?.orientation, .unknown)
         XCTAssertTrue(updated[0].confirmed)
         XCTAssertNil(updated[1].match)
         XCTAssertEqual(updated[2].match, replacement)
         let remaining = try await catalog.matchesMissingPRDBMetadata(libraryID: libraryID)
         XCTAssertTrue(remaining.isEmpty)
+    }
+
+    func testOrientationBackfillPreservesOfflineEntriesAndLocalOverrides() async throws {
+        let fixture = try LibraryFixture()
+        defer { fixture.clean() }
+        try fixture.add("First.mp4")
+        try fixture.add("Second.mp4")
+        try fixture.scan()
+        let catalog = fixture.catalog
+        let library = fixture.library.id
+        let entries = try catalog.entries(libraryID: library)
+        let id = UUID().uuidString.lowercased()
+        let cached = PRDBTitle(id: id, title: "Cached", alternativeTitle: "Alternate", durationSeconds: 60, tagKeys: [])
+        for entry in entries { try catalog.confirmMatch(entryID: entry.id, title: cached) }
+        try catalog.setLocalOrientation(entryID: entries[0].id, value: .gay)
+        try FileManager.default.moveItem(at: fixture.media, to: fixture.base.appending(path: "Disconnected"))
+        _ = try catalog.checkSources(libraryID: library)
+        let pending = try await catalog.matchesMissingPRDBMetadata(libraryID: library)
+        XCTAssertEqual(pending.mapValues { $0.sorted() }, [id: entries.map(\.id).sorted()])
+        let incomplete = try await catalog.backfillPRDBMetadata([cached], entries: pending)
+        XCTAssertFalse(incomplete)
+        let detail = PRDBTitle(id: id, title: "Remote", orientation: .trans)
+        let changed = try await catalog.backfillPRDBMetadata([detail], entries: pending)
+        XCTAssertTrue(changed)
+        let repeated = try await catalog.backfillPRDBMetadata([detail], entries: pending)
+        XCTAssertFalse(repeated)
+        let remaining = try await catalog.matchesMissingPRDBMetadata(libraryID: library)
+        XCTAssertTrue(remaining.isEmpty)
+        let reopened = try Catalog(path: fixture.databasePath)
+        let saved = try reopened.entries(libraryID: library)
+        XCTAssertEqual(saved.map(\.availability), [.offline, .offline])
+        XCTAssertEqual(saved.map(\.orientation), [.gay, .trans])
+        var expected = cached
+        expected.orientation = .trans
+        XCTAssertTrue(saved.allSatisfy { $0.match == expected })
+        try reopened.setLocalOrientation(entryID: entries[0].id, value: nil)
+        XCTAssertEqual(try reopened.entry(entries[0].id)?.orientation, .trans)
     }
 
     func testVideoQualityForCroppedAndPortraitFrames() {

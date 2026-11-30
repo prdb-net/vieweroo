@@ -11,10 +11,7 @@ import Testing
         release.wait()
         return CatalogResponse(error: "200 OK", message: "late")
     }
-    let port = try await withCheckedThrowingContinuation { continuation in
-        let once = OnceFlag()
-        server.start(state: { result in if once.claim() { continuation.resume(with: result) } }, changed: { _ in })
-    }
+    let port = try await startCatalogTestServer(server)
     let session = URLSession(configuration: .ephemeral)
     defer { session.invalidateAndCancel() }
     var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(port)/v1/libraries")), timeoutInterval: 5)
@@ -53,10 +50,7 @@ import Testing
     let catalog = try Catalog(path: path)
     let server = try CatalogAPIServer(catalog: catalog, key: "fixture-key", port: 0)
     defer { server.stop() }
-    let port = try await withCheckedThrowingContinuation { continuation in
-        let once = OnceFlag()
-        server.start(state: { result in if once.claim() { continuation.resume(with: result) } }, changed: { _ in })
-    }
+    let port = try await startCatalogTestServer(server)
     let session = URLSession(configuration: .ephemeral)
     defer { session.invalidateAndCancel() }
     func get(_ query: String, library: Int = 1) async throws -> (Int, Data) {
@@ -92,6 +86,13 @@ import Testing
     for invalid in ["osHash=", "osHash=abc", "osHash=000000000001fffG", hash + "&" + hash,
                     hash + "&fileSize=-1", hash + "&fileSize=1.5", "fileSize=131072"] {
         #expect(try await get(invalid).0 == 400)
+    }
+}
+
+func startCatalogTestServer(_ server: CatalogAPIServer) async throws -> UInt16 {
+    try await withCheckedThrowingContinuation { continuation in
+        let once = OnceFlag()
+        server.start(state: { result in if once.claim() { continuation.resume(with: result) } }, changed: { _ in })
     }
 }
 

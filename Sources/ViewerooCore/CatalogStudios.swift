@@ -1,6 +1,20 @@
 import Foundation
 import GRDB
 
+enum StudioAddition {
+    case name(String), siteID(String)
+
+    init(name: String, siteID: String?) {
+        self = siteID.map(Self.siteID) ?? .name(name.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+}
+
+public struct StudioAssignment: Decodable, Identifiable, Hashable, Sendable {
+    public let id: Int64
+    public let name: String
+    public let siteID: String?
+}
+
 public struct StudioOption: Identifiable, Hashable, Sendable {
     public let name: String
     public let isCustom: Bool
@@ -31,6 +45,10 @@ public struct StudioDirectory: Sendable {
 
     public func site(_ id: String) -> StudioOption? { sites[id] }
 
+    fileprivate func named(_ name: String) -> [StudioOption] {
+        names[name.folding(options: .caseInsensitive, locale: nil)] ?? []
+    }
+
     /// A name-only identity may become a site identity after a directory update.
     func currentID(for savedID: String) -> String {
         guard savedID.hasPrefix("name:"), let matches = names[String(savedID.dropFirst(5))],
@@ -40,15 +58,35 @@ public struct StudioDirectory: Sendable {
 
     public func studio(for entry: CatalogEntry) -> StudioOption {
         let matched = entry.manualStudio == nil ? entry.match?.studio : nil
-        if let id = entry.manualSiteID ?? matched?.id {
-            return sites[id] ?? StudioOption(name: entry.studio ?? "Unknown Studio", isCustom: false,
-                                             siteID: id, creator: matched?.creator)
+        return resolve(name: entry.studio ?? "Unknown Studio", siteID: entry.manualSiteID ?? matched?.id,
+                       creator: matched?.creator)
+    }
+
+    public func resolve(name: String, siteID: String?, creator: CreatorAccount? = nil) -> StudioOption {
+        if let siteID {
+            return sites[siteID] ?? StudioOption(name: name, isCustom: false, siteID: siteID, creator: creator)
         }
-        let name = entry.studio ?? "Unknown Studio"
         if let matches = names[name.folding(options: .caseInsensitive, locale: nil)], matches.count == 1 {
             return matches[0]
         }
         return StudioOption(name: name, isCustom: false)
+    }
+
+    /// The primary studio comes first, followed by additional assignments in insertion order.
+    public func assignedStudios(for entry: CatalogEntry) -> [StudioOption] {
+        var result = entry.studio == nil ? [] : [studio(for: entry)]
+        guard !entry.additionalStudios.isEmpty else { return result }
+        var ids = Set(result.map(\.id))
+        for assignment in entry.additionalStudios {
+            let option = resolve(name: assignment.name, siteID: assignment.siteID)
+            if ids.insert(option.id).inserted { result.append(option) }
+        }
+        return result
+    }
+
+    public func browsingStudios(for entry: CatalogEntry) -> [StudioOption] {
+        let assigned = assignedStudios(for: entry)
+        return assigned.isEmpty ? [StudioOption(name: "Unknown Studio", isCustom: false)] : assigned
     }
 }
 
@@ -209,9 +247,10 @@ extension Catalog {
                 let oldID: String = row["studioID"]
                 let source: Int64 = row["entryID"]
                 guard let entry = try fetchEntry(db, id: source) else { continue }
-                let currentID = directory.studio(for: entry).id
-                if oldID == currentID { continue }
-                if directory.currentID(for: oldID) == currentID {
+                let members = directory.browsingStudios(for: entry)
+                if members.contains(where: { $0.id == oldID }) { continue }
+                let currentID = directory.currentID(for: oldID)
+                if members.contains(where: { $0.id == currentID }) {
                     try db.execute(sql: "UPDATE OR IGNORE studioCover SET studioID = ? WHERE libraryID = ? AND studioID = ?",
                                    arguments: [currentID, libraryID, oldID])
                 }
@@ -237,6 +276,7 @@ extension Catalog {
                 throw CatalogError.invalidValue
             }
             try Self.setManualStudio(db, libraryID: libraryID, entryID: entryID, name: name, siteID: siteID)
+            try Self.reconcileStudioCovers(db, entryID: entryID)
         }
     }
 
@@ -257,7 +297,95 @@ extension Catalog {
             }
         }
         try db.execute(sql: "UPDATE entry SET manualStudio = ?, manualSiteID = ? WHERE id = ?", arguments: [selection, siteID, entryID])
-        try Self.reconcileStudioCovers(db, entryID: entryID)
+    }
+
+    /// A catalog API page needs only the sites that could resolve one of its assignments.
+    static func assignmentDirectory(_ db: Database, entries: [CatalogEntry], additions: [StudioAddition] = []) throws -> StudioDirectory {
+        var lookupNames = Set<String>()
+        var lookupIDs = Set<String>()
+        for addition in additions {
+            switch addition {
+            case let .name(name): lookupNames.insert(name)
+            case let .siteID(id): lookupIDs.insert(id)
+            }
+        }
+        for entry in entries {
+            if let name = entry.studio { lookupNames.insert(name) }
+            if let id = entry.manualSiteID ?? entry.match?.studio?.id { lookupIDs.insert(id) }
+            for assignment in entry.additionalStudios {
+                lookupNames.insert(assignment.name)
+                if let id = assignment.siteID { lookupIDs.insert(id) }
+            }
+        }
+        var sites: [String: StudioOption] = [:]
+        func collect(_ keys: Set<String>, column: String) throws {
+            let values = Array(keys)
+            for first in stride(from: 0, to: values.count, by: 400) {
+                let chunk = Array(values[first..<min(first + 400, values.count)])
+                let query: SQL = "SELECT id, name FROM studio WHERE \(sql: column) IN \(chunk)"
+                for row in try SQLRequest<Row>(literal: query).fetchAll(db) {
+                    let id: String = row["id"]
+                    sites[id] = StudioOption(name: row["name"], isCustom: false, siteID: id)
+                }
+            }
+        }
+        try collect(lookupNames, column: "name COLLATE swiftCaseInsensitiveCompare")
+        try collect(lookupIDs, column: "id")
+        return StudioDirectory(Array(sites.values))
+    }
+
+    @discardableResult
+    static func addStudios(_ db: Database, entry: CatalogEntry, additions: [StudioAddition]) throws -> [Int64] {
+        let directory = try assignmentDirectory(db, entries: [entry], additions: additions)
+        var assigned = Set(directory.assignedStudios(for: entry).map(\.id))
+        var inserted: [Int64] = []
+        for addition in additions {
+            let selection: StudioOption
+            switch addition {
+            case let .siteID(id):
+                guard let site = directory.site(id) else { throw CatalogError.invalidValue }
+                selection = site
+            case let .name(name):
+                try validateStudioName(name)
+                let matches = directory.named(name)
+                if matches.count > 1 { throw CatalogError.ambiguousStudio }
+                if let site = matches.first {
+                    selection = site
+                } else if let existing = try existingStudio(db, libraryID: entry.libraryID, name: name) {
+                    selection = StudioOption(name: existing, isCustom: false)
+                } else {
+                    try insertStudio(db, libraryID: entry.libraryID, name: name)
+                    selection = StudioOption(name: name, isCustom: true)
+                }
+            }
+            guard assigned.insert(selection.id).inserted else { continue }
+            try db.execute(sql: "INSERT INTO entryStudio(entryID, name, siteID) VALUES (?, ?, ?)",
+                           arguments: [entry.id, selection.name, selection.siteID])
+            inserted.append(db.lastInsertedRowID)
+        }
+        return inserted
+    }
+
+    public func addStudio(entryID: Int64, name: String, siteID: String? = nil) throws {
+        try database.write { db in
+            guard let entry = try Self.fetchEntry(db, id: entryID) else { throw CatalogError.invalidValue }
+            let added = try Self.addStudios(db, entry: entry, additions: [.init(name: name, siteID: siteID)])
+            if !added.isEmpty { try Self.reconcileStudioCovers(db, entryID: entryID) }
+        }
+    }
+
+    public func removeStudio(entryID: Int64, studioID: String) throws {
+        try database.write { db in
+            guard let entry = try Self.fetchEntry(db, id: entryID) else { throw CatalogError.invalidValue }
+            let directory = try Self.assignmentDirectory(db, entries: [entry])
+            if entry.manualStudio != nil, directory.studio(for: entry).id == studioID {
+                try db.execute(sql: "UPDATE entry SET manualStudio = NULL, manualSiteID = NULL WHERE id = ?", arguments: [entryID])
+            }
+            for assignment in entry.additionalStudios where directory.resolve(name: assignment.name, siteID: assignment.siteID).id == studioID {
+                try db.execute(sql: "DELETE FROM entryStudio WHERE id = ?", arguments: [assignment.id])
+            }
+            try Self.reconcileStudioCovers(db, entryID: entryID)
+        }
     }
 
     public func renameCustomStudio(libraryID: Int64, name: String, to newName: String) throws {
@@ -280,6 +408,10 @@ extension Catalog {
             try db.execute(sql: """
                 UPDATE entry SET manualStudio = ? WHERE manualSiteID IS NULL AND libraryID = ? AND manualStudio = ? COLLATE swiftCaseInsensitiveCompare
                 """, arguments: [clean, libraryID, name])
+            try db.execute(sql: """
+                UPDATE entryStudio SET name = ? WHERE siteID IS NULL AND name = ?
+                    AND entryID IN (SELECT id FROM entry WHERE libraryID = ?)
+                """, arguments: [clean, name, libraryID])
             try Self.releaseDetectedStudio(db, libraryID: libraryID, name: name)
         }
     }
@@ -310,6 +442,10 @@ extension Catalog {
             try db.execute(sql: """
                 UPDATE entry SET manualStudio = NULL WHERE manualSiteID IS NULL AND libraryID = ? AND manualStudio = ? COLLATE swiftCaseInsensitiveCompare
                 """, arguments: [libraryID, name])
+            try db.execute(sql: """
+                DELETE FROM entryStudio WHERE siteID IS NULL AND name = ?
+                    AND entryID IN (SELECT id FROM entry WHERE libraryID = ?)
+                """, arguments: [name, libraryID])
             try Self.releaseDetectedStudio(db, libraryID: libraryID, name: name)
         }
     }

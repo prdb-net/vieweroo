@@ -23,7 +23,7 @@ import Testing
     let manifest = root.appending(path: "prdb.json")
     try Data("""
         [{"osHash":"\(hash)","filesize":\(bytes.count),"video":{"id":"\(titleID)","title":"Test Horizon",
-        "alternativeTitle":"Distant Light","durationSeconds":61,"tags":["color-study"],
+        "orientation":"trans","alternativeTitle":"Distant Light","durationSeconds":61,"tags":["color-study"],
         "site":{"id":"s","title":"Test Studio","platformId":"p","platformKey":"onlyfans","platformTitle":"OnlyFans","accountHandle":"@test_archive"},"images":[],"actors":[{"id":"\(portraitID)","name":"Test Actor",
         "images":[{"imageType":3,"url":"https://portraits.vieweroo.invalid/\(portraitID).png"}]}]}}]
         """.utf8).write(to: manifest)
@@ -36,6 +36,7 @@ import Testing
     let key = TestLibraryAPI.key
     let searched = try await client.search("horizon", key: key)
     #expect(searched.map(\.id) == [titleID])
+    #expect(searched.first?.orientation == .trans)
     #expect(searched.first?.alternativeTitle == "Distant Light")
     #expect(searched.first?.durationSeconds == 61)
     #expect(searched.first?.tagKeys == ["color-study"])
@@ -74,6 +75,8 @@ import Testing
     #expect(model.artworkURL(URL(string: "https://example.org/file.png")) == nil)
     let catalog = try #require(model.catalog)
     try catalog.setFavorite(entryID: entry.id, value: true)
+    #expect(entry.orientation == .trans)
+    try catalog.setLocalOrientation(entryID: entry.id, value: .straight)
     // Simulate an existing confirmed match written before v0.27.
     try catalog.confirmMatch(entryID: entry.id, title: PRDBTitle(id: titleID, title: "Test Horizon", studio: entry.match?.studio))
     model.work.cancel()
@@ -84,6 +87,8 @@ import Testing
     try await until { reopened.entries.first?.match?.tagKeys == ["color-study"] }
     #expect(reopened.libraries.count == 1 && reopened.sources.count == 1)
     #expect(reopened.entries.count == 1 && reopened.entries.first?.id == entry.id && reopened.entries.first?.favorite == true)
+    #expect(reopened.entries.first?.match?.orientation == .trans)
+    #expect(reopened.entries.first?.orientation == .straight)
     #expect(reopened.entries.first?.confirmed == true)
     #expect(reopened.entries.first?.match?.durationSeconds == 61)
     #expect(reopened.entries.first?.tags.isEmpty == true)

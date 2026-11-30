@@ -15,6 +15,7 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
     public let match: PRDBTitle?
     /// Suggested titles stay in the catalog until a view asks for them with `Catalog.candidates`.
     public let hasCandidates: Bool
+    public let additionalStudios: [StudioAssignment]
     public let manualSiteID: String?
     public let manualStudio: String?
     public let detectedStudio: String?
@@ -38,12 +39,15 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
     public let filename: String
     public let localTitle: String?
     public let localDescription: String?
+    public let localOrientation: VideoOrientation?
+    public var orientation: VideoOrientation { localOrientation ?? match?.orientation ?? .unknown }
     public let posterRevision: String?
     public let title: String
     public var studio: String? { manualStudio ?? match?.studio?.name ?? detectedStudio }
 
     init(_ row: Row) throws {
         localTitle = row["localTitle"]
+        localOrientation = (row["localOrientation"] as String?).flatMap(VideoOrientation.init(rawValue:))
         localDescription = row["localDescription"]
         posterRevision = row["posterRevision"]
         id = row["id"]
@@ -85,6 +89,8 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
         // An empty list is stored as the two bytes of "[]".
         hasCandidates = (row["candidateBytes"] as Int? ?? 0) > 2
         let decoder = JSONDecoder()
+        let studioJSON: String = row["additionalStudios"]
+        additionalStudios = try decoder.decode([StudioAssignment].self, from: Data(studioJSON.utf8))
         let tagJSON: String = row["tags"]
         tags = try decoder.decode([String].self, from: Data(tagJSON.utf8))
     }
@@ -116,6 +122,8 @@ public struct StudioOptionsCache: Sendable {
 extension Catalog {
     static let entryQuery = """
         SELECT e.*, length(e.candidateData) AS candidateBytes,
+            (SELECT json_group_array(json_object('id', id, 'name', name, 'siteID', siteID)) FROM
+                (SELECT id, name, siteID FROM entryStudio WHERE entryID = e.id ORDER BY id)) AS additionalStudios,
             (SELECT json_group_array(name) FROM
                 (SELECT t.name FROM tagItem i JOIN tag t ON t.id = i.tagID WHERE i.entryID = e.id ORDER BY t.name)) AS tags,
             (SELECT COUNT(*) FROM \(visibleSessions) s WHERE s.entryID = e.id) AS playCount,

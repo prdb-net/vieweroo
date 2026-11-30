@@ -12,6 +12,7 @@ struct VideoFilterOption: Identifiable {
 struct VideoFilterChoices {
     static let qualities = ["8K", "4K", "1440p", "1080p", "720p", "SD", "Unknown"]
     var qualityCounts: [String: Int] = [:]
+    var orientationCounts: [VideoOrientation: Int] = [:]
     let studios: [VideoFilterOption]
     let tags: [VideoFilterOption]
 
@@ -23,9 +24,11 @@ struct VideoFilterChoices {
         var tagOptions = selectedOptions(applied.tags)
         for entry in entries {
             qualityCounts[entry.videoInfo?.quality ?? "Unknown", default: 0] += 1
-            let studio = directory.studio(for: entry)
-            let name = studio.creator.map { studio.name + " · " + $0.platform } ?? studio.name
-            studioOptions[studio.id, default: VideoFilterOption(id: studio.id, name: name)].count += 1
+            orientationCounts[entry.orientation, default: 0] += 1
+            for studio in directory.browsingStudios(for: entry) {
+                let name = studio.creator.map { studio.name + " · " + $0.platform } ?? studio.name
+                studioOptions[studio.id, default: VideoFilterOption(id: studio.id, name: name)].count += 1
+            }
             for tag in entry.tags {
                 let key = tag.lowercased()
                 tagOptions[key, default: VideoFilterOption(id: key, name: tag)].count += 1
@@ -86,6 +89,16 @@ private struct VideoFilterForm: View {
                     HStack(alignment: .top, spacing: VSpace.section) {
                         qualitySection.frame(width: 170)
                         studioSection
+                    }
+                    VStack(alignment: .leading, spacing: VSpace.tight) {
+                        Text("Orientation").font(.headline)
+                        HStack(spacing: VSpace.group) {
+                            ForEach(VideoOrientation.allCases, id: \.self) { value in
+                                let count = choices.orientationCounts[value, default: 0]
+                                optionRow(value.label, count: count, selected: membership(value, in: $draft.orientations))
+                                    .disabled(count == 0 && !draft.orientations.contains(value))
+                            }
+                        }
                     }
                     tagSection
                     VStack(alignment: .leading, spacing: VSpace.tight) {
