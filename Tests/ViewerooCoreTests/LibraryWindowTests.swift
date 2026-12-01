@@ -129,17 +129,26 @@ private func toolbarClaimsClicks() -> Bool {
     window.contentView = host
     window.orderBack(nil)
     defer { window.orderOut(nil) }
-    let deadline = ContinuousClock.now + .seconds(3)
-    repeat {
+    let deadline = ContinuousClock.now + .seconds(15)
+    var samples = 0
+    var lastColor: NSColor?
+    while true {
+        host.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
         let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         // The fixture is drawn and read back in the color space of the current display. On a
         // wide-gamut display its red arrives as about (0.95, 0.29, 0.15), so test for a red
         // frame by dominance instead of fixed limits for green and blue.
-        if let color = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB),
+        samples += 1
+        lastColor = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB)
+        if let color = lastColor,
            color.redComponent > 0.8, color.redComponent > 2 * color.greenComponent,
            color.redComponent > 2 * color.blueComponent { return }
+        // The main actor can resume after the deadline on a busy CI runner. Sample
+        // the updated view before deciding the preview never appeared.
+        if ContinuousClock.now >= deadline { break }
         try await Task.sleep(for: .milliseconds(30))
-    } while ContinuousClock.now < deadline
-    Issue.record("The timeline preview did not display the cached red frame.")
+    }
+    Issue.record("The timeline preview did not display the cached red frame in \(samples) samples. Last sRGB color: \(String(describing: lastColor)).")
 }
