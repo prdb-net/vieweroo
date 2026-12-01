@@ -19,6 +19,7 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
     public let manualSiteID: String?
     public let manualStudio: String?
     public let detectedStudio: String?
+    public let inInbox: Bool
     public let favorite: Bool
     public let rating: Int
     public let tags: [String]
@@ -31,6 +32,9 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
     /// When the latest counted viewing session began, in seconds since 1970.
     public let lastPlayed: Double?
     public let availability: CatalogAvailability
+    public let offlineURL: URL?
+    public var mediaURL: URL { offlineURL ?? url }
+    public var mediaAvailable: Bool { offlineURL != nil || availability == .available }
     public let playbackFailure: String?
 
     public var url: URL { URL(fileURLWithPath: path, isDirectory: false) }
@@ -56,6 +60,7 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
         fileSize = row["fileSize"]
         modified = row["modified"]
         hash = row["hash"]
+        inInbox = row["inInbox"]
         favorite = row["favorite"]
         rating = row["rating"]
         manualSiteID = row["manualSiteID"]
@@ -70,6 +75,7 @@ public struct CatalogEntry: Hashable, Identifiable, Sendable {
         weightedPlays = row["weightedPlays"]
         lastPlayed = row["lastPlayed"]
         availability = CatalogAvailability(rawValue: row["availability"]) ?? .missing
+        offlineURL = (row["offlinePath"] as String?).map { URL(fileURLWithPath: $0) }
         playbackFailure = row["playbackFailure"]
         // Cached metadata must never keep the rest of the library from loading. An unreadable
         // value reads as absent: video info is probed again and the match can be found again.
@@ -122,6 +128,7 @@ public struct StudioOptionsCache: Sendable {
 extension Catalog {
     static let entryQuery = """
         SELECT e.*, length(e.candidateData) AS candidateBytes,
+            (SELECT offlinePath(filename, e.fileSize) FROM offlineCopy WHERE entryID = e.id) AS offlinePath,
             (SELECT json_group_array(json_object('id', id, 'name', name, 'siteID', siteID)) FROM
                 (SELECT id, name, siteID FROM entryStudio WHERE entryID = e.id ORDER BY id)) AS additionalStudios,
             (SELECT json_group_array(name) FROM
@@ -170,7 +177,11 @@ extension Catalog {
 
     /// Read a consistent browsing snapshot on the database queue, including metadata decoding.
     public func snapshot(libraryID: Int64?, studios cached: StudioOptionsCache? = nil) async throws -> LibrarySnapshot {
-        try await database.read { db in
+        // Source and playlist deletions cascade in SQLite. Retire the corresponding
+        // managed files after commit, even when the edit went through a bulk action.
+        do { try releaseUnusedOfflineFiles() }
+        catch { ViewerooLog.catalog.error("Offline file cleanup failed (code \((error as NSError).code))") }
+        return try await database.read { db in
             var studios: StudioOptionsCache?
             var changed = true
             if let libraryID {

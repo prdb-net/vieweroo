@@ -65,8 +65,8 @@ struct EntryLibraryDetails: View {
                     .labelStyle(.iconOnly).help("Add to Playlist")
             }
             if !playable {
-                Label(entry.availability == .offline ? "Reconnect the source drive to play this video." :
-                      entry.availability == .missing ? "This file is missing from its source folder." :
+                Label(!entry.mediaAvailable && entry.availability == .offline ? "Reconnect the source drive to play this video." :
+                      !entry.mediaAvailable && entry.availability == .missing ? "This file is missing from its source folder." :
                       entry.playbackFailure ?? "Playback unavailable", systemImage: "exclamationmark.triangle")
                     .font(.callout)
             }
@@ -136,6 +136,13 @@ struct EntryLibraryDetails: View {
                 }
             }
             .font(.callout)
+            if model.shelf == .inbox, entry.inInbox {
+                Button("Mark as Organized", systemImage: "checkmark") {
+                    model.markOrganized(entry)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Mark as organized and review the next video (⌘Return)")
+            }
             if studios.count == 1, let account = studios.first?.creator {
                 CreatorProfileView(account: account).font(.callout)
             }
@@ -238,6 +245,10 @@ struct EntryLibraryDetails: View {
                     Button("Rename", action: rename)
                         .disabled(basename.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+            }
+            if entry.offlineURL != nil {
+                Label("Offline copy saved on this Mac", systemImage: "internaldrive")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             Text(entry.url.deletingLastPathComponent().path(percentEncoded: false))
                 .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)

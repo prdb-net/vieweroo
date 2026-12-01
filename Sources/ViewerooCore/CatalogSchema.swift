@@ -281,6 +281,34 @@ extension Catalog {
                 CREATE UNIQUE INDEX entry_studio_site ON entryStudio(entryID, siteID) WHERE siteID IS NOT NULL;
                 """)
         }
+        migrator.registerMigration("video-inbox-v25") { db in
+            // Only newly discovered entries enter the inbox. Existing libraries start caught up.
+            try db.execute(sql: "ALTER TABLE entry ADD COLUMN inInbox BOOLEAN NOT NULL DEFAULT 0")
+        }
+        migrator.registerMigration("offline-playlists-v26") { db in
+            try db.execute(sql: """
+                ALTER TABLE playlist ADD COLUMN offlineGeneration INTEGER NOT NULL DEFAULT 0;
+                CREATE TABLE offlineCopy (
+                    entryID INTEGER PRIMARY KEY REFERENCES entry ON DELETE CASCADE,
+                    filename TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE offlineItem (
+                    playlistID INTEGER NOT NULL, entryID INTEGER NOT NULL REFERENCES offlineCopy ON DELETE CASCADE,
+                    PRIMARY KEY(playlistID, entryID),
+                    FOREIGN KEY(playlistID, entryID) REFERENCES playlistItem(playlistID, entryID) ON DELETE CASCADE
+                );
+                CREATE INDEX offline_item_entry ON offlineItem(entryID);
+                CREATE TRIGGER offline_item_removed AFTER DELETE ON offlineItem
+                    WHEN NOT EXISTS (SELECT 1 FROM offlineItem WHERE entryID = OLD.entryID)
+                    BEGIN DELETE FROM offlineCopy WHERE entryID = OLD.entryID; END;
+                CREATE TRIGGER offline_source_changed AFTER UPDATE OF modified, fileSize ON entry
+                    WHEN NEW.modified <> OLD.modified OR NEW.fileSize <> OLD.fileSize
+                    BEGIN DELETE FROM offlineCopy WHERE entryID = OLD.id; END;
+                CREATE TABLE offlineGarbage (filename TEXT PRIMARY KEY NOT NULL);
+                CREATE TRIGGER offline_copy_removed AFTER DELETE ON offlineCopy
+                    BEGIN INSERT OR IGNORE INTO offlineGarbage VALUES (OLD.filename); END;
+                """)
+        }
         return migrator
     }
 }

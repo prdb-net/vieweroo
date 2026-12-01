@@ -14,6 +14,25 @@ final class SourceScanTests: XCTestCase {
         return url
     }
 
+    func testOfflinePlaylistStorageIsExcludedFromSourceDiscovery() throws {
+        let root = try temporaryDirectory()
+        defer { try? files.removeItem(at: root) }
+        let catalog = try Catalog(path: root.appending(path: "Catalog.sqlite").path)
+        let library = try catalog.createLibrary(name: "Travel")
+        let downloads = catalog.offlineMediaDirectory.appending(path: "Copies", directoryHint: .isDirectory)
+        try files.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let original = root.appending(path: "Original.mov")
+        try Data([1]).write(to: original)
+        try files.copyItem(at: original, to: downloads.appending(path: "Copy.mov"))
+        let linked = root.appending(path: "Link")
+        try files.createSymbolicLink(at: linked, withDestinationURL: downloads)
+        XCTAssertThrowsError(try catalog.addSource(libraryID: library.id, url: linked))
+        XCTAssertThrowsError(try catalog.addSource(libraryID: library.id, url: catalog.offlineMediaDirectory))
+        let source = try catalog.addSource(libraryID: library.id, url: root)
+        try CatalogScanner(catalog: catalog).scan(source: source)
+        XCTAssertEqual(try catalog.entries(libraryID: library.id).map(\.filename), ["Original.mov"])
+    }
+
     func testPartialScanImportsReadableSiblingsAndPreservesUnobservedEntries() throws {
         let root = try temporaryDirectory()
         defer { try? files.removeItem(at: root) }

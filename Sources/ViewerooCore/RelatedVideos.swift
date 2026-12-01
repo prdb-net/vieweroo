@@ -7,7 +7,7 @@ public struct RelatedVideo: Identifiable, Sendable {
 
     public static func canOffer(_ entry: CatalogEntry, for current: CatalogEntry) -> Bool {
         entry.libraryID == current.libraryID && entry.id != current.id
-            && entry.availability == .available && entry.playbackFailure == nil
+            && entry.mediaAvailable && entry.playbackFailure == nil
     }
 
     /// Prefer local metadata connections. Starting just after the current entry also lets

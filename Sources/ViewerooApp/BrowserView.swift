@@ -141,6 +141,9 @@ struct BrowserView: View {
                     collectionHeader(count: "\(count) \(unit)", first: records.first(where: LibraryModel.cinemaPlayable),
                                      showsArtwork: columns.count >= 3 && model.detailID == nil && !model.narrowed)
                 }
+                if selection == nil, let playlistID, let playlist = model.playlists.first(where: { $0.id == playlistID }) {
+                    OfflinePlaylistControl(model: model, playlist: playlist)
+                }
                 if count == 0 { empty }
                 else if !collections.isEmpty {
                     LazyVGrid(columns: columns, alignment: .leading, spacing: VSpace.section) {
@@ -159,6 +162,9 @@ struct BrowserView: View {
                                 .contextMenu {
                                     if selection == nil {
                                         Button("Details") { model.openDetail(entry.id) }
+                                        if model.shelf == .inbox {
+                                            Button("Mark as Organized") { model.markOrganized(entry) }
+                                        }
                                         Button(entry.resume > 0 ? "Resume" : "Play") { model.play(entry) }
                                             .disabled(!LibraryModel.cinemaPlayable(entry))
                                         Menu("Play on Display") {
@@ -192,6 +198,11 @@ struct BrowserView: View {
             .background(BrowseScrollAnchor(position: model.visit.scroll))
         }
         .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+        .onChange(of: model.detailID) { previous, current in
+            if model.shelf == .inbox, previous != nil, let current {
+                proxy.scrollTo(current)
+            }
+        }
         .onChange(of: model.detailID == nil) {
             // Details opening or closing beside the grid changes its columns.
             // Keep the video they belong to in view.
@@ -209,7 +220,19 @@ struct BrowserView: View {
     }
 
     @ViewBuilder private func collectionHeader(count: String, first: CatalogEntry?, showsArtwork: Bool) -> some View {
-        if showsArtwork, let first {
+        if model.shelf == .inbox {
+            CollectionHeading(title: "Inbox", count: count, filters: model.filterBinding) {
+                if let next = model.visibleVideos.first {
+                    HStack(spacing: VSpace.tight) {
+                        if model.detailID == nil {
+                            Button("Review Videos") { model.openDetail(next.id) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        CinemaMenu(model: model, available: first != nil)
+                    }
+                }
+            }
+        } else if showsArtwork, let first {
             CinemaCollectionHeader(model: model, first: first, count: count)
             creatorLink
         } else {
@@ -400,7 +423,7 @@ struct BrowserView: View {
     }
 
     private func unavailableStatus(_ entry: CatalogEntry) -> (label: String, symbol: String)? {
-        switch entry.availability {
+        switch entry.mediaAvailable ? .available : entry.availability {
         case .offline: ("Source offline", "externaldrive.badge.xmark")
         case .missing: ("File missing", "questionmark.folder")
         case .available: entry.playbackFailure == nil ? nil : ("Playback unavailable", "exclamationmark.triangle")
@@ -441,6 +464,9 @@ struct BrowserView: View {
             } description: {
                 Text("Choose a folder on this Mac or a mounted drive. Vieweroo will catalog its MP4, M4V, and MOV files.")
             } actions: { Button("Choose Folder…") { model.pickSource() }.buttonStyle(.borderedProminent) }
+        } else if model.shelf == .inbox {
+            ContentUnavailableView("Inbox is empty", systemImage: "tray",
+                                   description: Text("Newly imported videos appear here for you to organize."))
         } else {
             ContentUnavailableView("No videos here yet", systemImage: "film",
                                    description: Text(playlistID != nil ? "Right-click a video in your library and choose Add to Playlist." : "Videos appear here when they belong to this collection."))

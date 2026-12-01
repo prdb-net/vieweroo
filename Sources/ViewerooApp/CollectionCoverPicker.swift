@@ -38,7 +38,7 @@ struct CollectionCoverPicker: View {
                         Poster(model: model, entry: entry, scrubbable: false).frame(width: 68)
                         VStack(alignment: .leading) {
                             Text(entry.title).lineLimit(2)
-                            if entry.availability != .available {
+                            if !entry.mediaAvailable {
                                 Text(entry.availability == .offline ? "Source offline" : "File missing")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -133,17 +133,17 @@ private struct FrameEditor: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .task(id: entry.availability) {
+        .task(id: entry.mediaAvailable ? entry.mediaURL : nil) {
             reader = nil; frame = nil; loaded = nil; error = nil
             if collection.cover?.entryID == entry.id, let bytes = try? await model.catalog?.coverImage(collection.id), !Task.isCancelled {
                 image = NSImage(data: bytes)
             }
-            guard entry.availability == .available else {
+            guard entry.mediaAvailable else {
                 error = "Reconnect the source or select another video to choose a frame."
                 return
             }
             do {
-                let source = try await TagFrameReader(url: entry.url)
+                let source = try await TagFrameReader(url: entry.mediaURL)
                 try Task.checkCancellation()
                 seek(collection.cover?.entryID == entry.id ? collection.cover?.time ?? 0 : 0)
                 reader = source

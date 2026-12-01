@@ -2,6 +2,7 @@ import Foundation
 import GRDB
 
 public enum BulkVideoEdit: Sendable {
+    case markOrganized
     case favorite(Bool)
     case rating(Int)
     case addToPlaylist(Int64)
@@ -22,10 +23,11 @@ fileprivate struct RemovedCover: FetchableRecord, Decodable, Sendable {
 
 public struct BulkEditReceipt: Sendable {
     fileprivate enum Change: Sendable {
+        case organized
         case favorite(previous: Bool)
         case rating(previous: Int, applied: Int)
         case playlist(Int64)
-        case removedPlaylistItem(RemovedCover?)
+        case removedPlaylistItem(RemovedCover?, RemovedOfflineItem?)
         case tags([Int64])
         case addedStudio(Int64)
         case removedTag(id: Int64, assignment: Int64, cover: RemovedCover?)
@@ -39,6 +41,7 @@ public struct BulkEditReceipt: Sendable {
     }
 
     fileprivate var playlistRemoval: PlaylistRemoval?
+    fileprivate var offlineFiles: OfflineUndoFiles?
     public let libraryID: Int64
     fileprivate var changes: [Int64: Change] = [:]
     public var changedCount: Int { changes.count }
@@ -58,6 +61,9 @@ extension Catalog {
                 guard let row = try Row.fetchOne(db, sql: "SELECT favorite, rating, manualStudio, manualSiteID FROM entry WHERE libraryID = ? AND id = ?",
                                                  arguments: [libraryID, id]) else { throw CatalogError.invalidValue }
                 switch edit {
+                case .markOrganized:
+                    try db.execute(sql: "UPDATE entry SET inInbox = 0 WHERE id = ? AND inInbox", arguments: [id])
+                    if db.changesCount > 0 { receipt.changes[id] = .organized }
                 case let .favorite(value):
                     let previous: Bool = row["favorite"]
                     if value != previous {
@@ -77,8 +83,10 @@ extension Catalog {
                 case let .removeFromPlaylist(playlistID):
                     let args: StatementArguments = [playlistID, id]
                     let cover = try RemovedCover.fetchOne(db, sql: "SELECT time,image,custom FROM playlistCover WHERE playlistID = ? AND entryID = ?", arguments: args)
+                    let offline = try RemovedOfflineItem.retain(db, playlist: playlistID, entry: id,
+                                                                storage: offlineMediaDirectory, files: &receipt.offlineFiles)
                     try db.execute(sql: "DELETE FROM playlistItem WHERE playlistID = ? AND entryID = ?", arguments: args)
-                    if db.changesCount == 1 { receipt.changes[id] = .removedPlaylistItem(cover) }
+                    if db.changesCount == 1 { receipt.changes[id] = .removedPlaylistItem(cover, offline) }
                 case .removeHistory:
                     let sessions = try Self.removeHistory(db, entryID: id)
                     if !sessions.isEmpty { receipt.changes[id] = .history(sessions) }
@@ -115,6 +123,10 @@ extension Catalog {
     }
 
     public func undoVideoEdit(_ receipt: BulkEditReceipt) throws {
+        if let files = receipt.offlineFiles,
+           files.directory.deletingLastPathComponent().resolvingSymlinksInPath().path != offlineMediaDirectory.resolvingSymlinksInPath().path {
+            throw CatalogError.invalidValue
+        }
         try database.write { db in
             if let removal = receipt.playlistRemoval {
                 try Self.restorePlaylistItems(db, receipt: receipt, removal: removal)
@@ -122,6 +134,9 @@ extension Catalog {
             }
             for (id, change) in receipt.changes {
                 switch change {
+                case .organized:
+                    try db.execute(sql: "UPDATE entry SET inInbox = 1 WHERE id = ? AND libraryID = ?",
+                                   arguments: [id, receipt.libraryID])
                 case let .favorite(previous):
                     try db.execute(sql: "UPDATE entry SET favorite = ? WHERE id = ? AND libraryID = ? AND favorite = ?",
                                    arguments: [previous, id, receipt.libraryID, !previous])
@@ -178,7 +193,7 @@ extension Catalog {
         for id in removal.originalOrder {
             if present.contains(id) {
                 predecessor = id
-            } else if case let .removedPlaylistItem(cover) = receipt.changes[id] {
+            } else if case let .removedPlaylistItem(cover, _) = receipt.changes[id] {
                 try db.execute(sql: """
                     INSERT INTO playlistItem(libraryID,playlistID,entryID,position)
                     SELECT p.libraryID,p.id,e.id,0 FROM playlist p JOIN entry e ON e.libraryID = p.libraryID
@@ -193,6 +208,9 @@ extension Catalog {
                             image=excluded.image, revision=excluded.revision, custom=excluded.custom WHERE NOT playlistCover.custom
                         """, arguments: [playlist, id, cover.time, cover.image, UUID().uuidString, cover.custom])
                 }
+            }
+            if case let .removedPlaylistItem(_, offline?) = receipt.changes[id], let files = receipt.offlineFiles {
+                try offline.restore(db, playlist: playlist, entry: id, files: files)
             }
         }
         guard !restoredAfter.isEmpty else { return }

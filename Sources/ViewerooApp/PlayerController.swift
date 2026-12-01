@@ -67,7 +67,7 @@ final class PlayerController: ObservableObject {
         }, resume: { seconds in
             writer.resume(at: seconds) { finished($0, false) }
         })
-        open(url: entry.url, title: entry.title, startAt: startAt, previewDirectory: previewDirectory, history: history)
+        open(url: entry.mediaURL, title: entry.title, startAt: startAt, previewDirectory: previewDirectory, history: history)
         historyWriter = writer
         reportUnsupported = { try catalog.setPlaybackFailure(entryID: id, message: $0, fileSize: entry.fileSize, modified: entry.modified) }
     }
@@ -90,14 +90,14 @@ final class PlayerController: ObservableObject {
     }
 
     func sourceRenamed(to entry: CatalogEntry, previewDirectory: URL) {
-        guard let sourceURL, sourceURL != entry.url else { return }
-        self.sourceURL = entry.url
         title = entry.title
         self.previewDirectory = previewDirectory
+        guard let sourceURL, sourceURL != entry.mediaURL else { return }
+        self.sourceURL = entry.mediaURL
         // The active HTTP stream holds its own open file descriptor.
         if mediaServer == nil {
             sample(playing: false)
-            installItem(url: entry.url, startAt: handoffPosition)
+            installItem(url: entry.mediaURL, startAt: handoffPosition)
         }
     }
 

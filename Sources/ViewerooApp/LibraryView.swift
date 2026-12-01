@@ -215,6 +215,8 @@ struct LibraryView: View {
                 Section("Library") {
                     Label("Studios", systemImage: "square.grid.2x2").tag(Shelf.studios)
                     Label("All Videos", systemImage: "film.stack").tag(Shelf.all)
+                    Label("Inbox", systemImage: "tray")
+                        .badge(model.inboxCount).tag(Shelf.inbox)
                     Label { Text("Favorites") } icon: { Image(systemName: "heart.fill").foregroundStyle(.pink) }.tag(Shelf.favorites)
                     Label { Text("Liked") } icon: { Image(systemName: "hand.thumbsup.fill").foregroundStyle(.mint) }.tag(Shelf.liked)
                     Label("Tags", systemImage: "tag").tag(Shelf.tags)

@@ -33,6 +33,7 @@ extension Shelf {
     /// Collections of one kind share a remembered order.
     var sortScope: String? {
         switch self {
+        case .inbox: "inbox"
         case .playlist: "playlist"
         case .frequent: "history"
         case .all, .favorites, .liked, .studio, .performer, .tag: "library"
@@ -43,6 +44,7 @@ extension Shelf {
     /// The first option is the default.
     var sortOptions: [VideoSort] {
         switch sortScope {
+        case "inbox": [.added, .title, .played, .duration, .path]
         case "playlist": [.collection, .title, .added, .played, .duration, .path]
         case "history": [.collection, .played, .title, .added, .duration, .path]
         case nil: []
@@ -67,6 +69,7 @@ extension LibraryModel {
         case let .tag(id): return tags.first { $0.id == id }?.name ?? "Tag"
         case .studios: return "Studios"
         case .all: return "All Videos"
+        case .inbox: return "Inbox"
         case .favorites: return "Favorites"
         case .liked: return "Liked Videos"
         case .frequent: return "Watch History"
@@ -184,6 +187,7 @@ extension LibraryModel {
             guard let tag = tags.first(where: { $0.id == id }) else { return [] }
             let members = Set(tag.memberIDs)
             return entries.filter { members.contains($0.id) }
+        case .inbox: return entries.filter(\.inInbox)
         case .favorites: return entries.filter(\.favorite)
         case .liked: return entries.filter { $0.rating > 0 }
         case .frequent:
@@ -199,6 +203,22 @@ extension LibraryModel {
             return orderedIDs.compactMap { byID[$0] }
         default: return entries
         }
+    }
+
+    /// Review follows the filtered inbox order, keeping the inspector open for the next video.
+    func markOrganized(_ entry: CatalogEntry) {
+        guard shelf == .inbox, entry.libraryID == libraryID, entry.inInbox else { return }
+        let reviewedInDetails = detailID == entry.id
+        let index = visibleVideos.firstIndex { $0.id == entry.id } ?? 0
+        var receipt: BulkEditReceipt?
+        guard change(entryIDs: [entry.id], { catalog in
+            receipt = try catalog.editVideos(in: entry.libraryID, entryIDs: [entry.id], edit: .markOrganized)
+        }), let receipt, receipt.changedCount > 0 else { return }
+        notice = ActionNotice(text: "Marked as organized", kind: .success, undo: receipt)
+        guard reviewedInDetails else { return }
+        let remaining = visibleVideos
+        if !remaining.isEmpty { openDetail(remaining[min(index, remaining.count - 1)].id) }
+        else { goBack() }
     }
 
     var visiblePlaylists: [CatalogPlaylist] {
