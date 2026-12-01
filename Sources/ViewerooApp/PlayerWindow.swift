@@ -8,6 +8,7 @@ final class PlayerWindow: NSObject, ObservableObject {
     private weak var window: NSWindow?
     @Published private(set) var fullScreen = false
     let keyboardActivity = PassthroughSubject<Void, Never>()
+    let replayKey = PassthroughSubject<Void, Never>()
     /// Marks the start (false) or end (true) of a loop. Returns whether the key was used.
     var loopKey: ((_ end: Bool) -> Bool)?
 
@@ -51,6 +52,11 @@ final class PlayerWindow: NSObject, ObservableObject {
             guard let self, let window = self.window, event.window === window, window.attachedSheet == nil else { return event }
             // Any key brings back what faded during idle playback, in a window as in full screen.
             self.keyboardActivity.send()
+            if !(window.firstResponder is NSText), event.charactersIgnoringModifiers?.lowercased() == "h",
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+                if !event.isARepeat { self.replayKey.send() }
+                return nil
+            }
             if !(window.firstResponder is NSText), !event.isARepeat, let end = Self.loopKey(event),
                self.loopKey?(end) == true { return nil }
             guard self.fullScreen, event.keyCode == 53,

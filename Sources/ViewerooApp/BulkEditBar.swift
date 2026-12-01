@@ -53,6 +53,8 @@ struct BulkEditBar: View {
                 additionalActions(ids)
             } else {
                 switch model.shelf {
+                case .inbox:
+                    Button("Mark as Organized") { run(.markOrganized, on: ids, clearing: true) }
                 case .favorites:
                     Button("Remove from Favorites") { run(.favorite(false), on: ids, clearing: true) }
                 case .liked:
@@ -113,6 +115,7 @@ struct BulkEditBar: View {
         let videos = count == 1 ? "1 video" : "\(count) videos"
         let text: String
         switch edit {
+        case .markOrganized: text = "Marked \(videos) as organized"
         case .favorite(true): text = count > 0 ? "Added \(videos) to Favorites" : "Already in Favorites"
         case .favorite(false): text = "Removed \(videos) from Favorites"
         case .rating(0): text = "Cleared like on \(videos)"

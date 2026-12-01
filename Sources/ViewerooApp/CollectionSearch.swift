@@ -63,7 +63,7 @@ struct CollectionFilters: Equatable {
     func includes(_ entry: CatalogEntry, directory: StudioDirectory, term: String) -> Bool {
         guard !selected.contains(.favoriteVideos) || entry.favorite,
               !selected.contains(.liked) || entry.rating > 0,
-              !selected.contains(.available) || entry.availability == .available,
+              !selected.contains(.available) || entry.mediaAvailable,
               !selected.contains(.unplayed) || entry.playCount == 0,
               qualities.isEmpty || qualities.contains(entry.videoInfo?.quality ?? "Unknown"),
               orientations.isEmpty || orientations.contains(entry.orientation),
@@ -89,6 +89,7 @@ extension Shelf {
         switch self {
         case .studios: "studios"
         case .all: "all"
+        case .inbox: "inbox"
         case .favorites: "favorites"
         case .liked: "liked"
         case .tags, .tag: "tags"
@@ -99,14 +100,14 @@ extension Shelf {
     }
 
     init?(landingName: String) {
-        let views: [Shelf] = [.studios, .all, .favorites, .liked, .tags, .frequent, .playlists]
+        let views: [Shelf] = [.studios, .all, .inbox, .favorites, .liked, .tags, .frequent, .playlists]
         guard let view = views.first(where: { $0.landingName == landingName }) else { return nil }
         self = view
     }
 
     var supportsBulkEdit: Bool {
         switch self {
-        case .all, .favorites, .liked, .frequent, .tag, .playlist, .playlists, .studio, .performer: true
+        case .all, .inbox, .favorites, .liked, .frequent, .tag, .playlist, .playlists, .studio, .performer: true
         default: false
         }
     }
@@ -117,6 +118,7 @@ extension Shelf {
         case .tag: "Search this tag’s videos"
         case .studios: "Search studios"
         case .all: "Search videos"
+        case .inbox: "Search inbox"
         case .favorites: "Search favorites"
         case .liked: "Search liked videos"
         case .frequent: "Search watch history"
@@ -131,7 +133,7 @@ extension Shelf {
 
     var isVideoCollection: Bool {
         switch self {
-        case .all, .favorites, .liked, .frequent, .studio, .performer, .playlist, .tag: true
+        case .all, .inbox, .favorites, .liked, .frequent, .studio, .performer, .playlist, .tag: true
         case .studios, .playlists, .sources, .settings, .tags: false
         }
     }

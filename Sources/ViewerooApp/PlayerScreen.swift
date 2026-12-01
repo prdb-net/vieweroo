@@ -160,8 +160,9 @@ private struct CinemaControls: View {
                         .frame(maxWidth: 200, alignment: .leading)
                         .shadow(color: .black.opacity(0.8), radius: 2, y: 1)
 
-                        PlayerTimeline(controller: session.playback, posterPrepared: model.posterPrepared,
-                               onEditingChanged: { adjustingSlider = $0 })
+                        PlayerTimeline(controller: session.playback, entry: entry, catalog: model.catalog,
+                                       posterPrepared: model.posterPrepared, replayKey: window.replayKey,
+                                       onEditingChanged: { adjustingSlider = $0 })
                             .id(entry.id)
                         PlaybackTime(controller: session.playback)
                     }
@@ -396,19 +397,27 @@ private struct AirPlayRoute: NSViewRepresentable {
 
 private struct PlayerTimeline: View {
     @ObservedObject var controller: PlayerController
+    let entry: CatalogEntry
+    let catalog: Catalog?
     let posterPrepared: PassthroughSubject<URL, Never>
+    let replayKey: PassthroughSubject<Void, Never>
     let onEditingChanged: (Bool) -> Void
     @State private var frames: [PreviewFrame] = []
     @State private var framesRevision = 0
     @State private var hover: CGFloat?
     @State private var draft = 0.0
     @State private var editing = false
+    @State private var watched = WatchedTimeline()
+    @State private var lastHighlight: Double?
 
     // At either end of the native slider, the knob's center is half its width in from the edge.
     @State private var trackInset: CGFloat = 10
 
     private var accessibilityPosition: String {
-        let position = "\(clockLabel(editing ? draft : controller.position)) of \(clockLabel(controller.duration))"
+        let time = editing ? draft : controller.position
+        let passes = watched.passes(at: time)
+        var position = "\(clockLabel(time)) of \(clockLabel(controller.duration))"
+        if passes > 0 { position += ", \(passLabel(passes))" }
         guard let start = controller.loopStart else { return position }
         if let end = controller.loopEnd {
             return "\(position). Loop from \(clockLabel(start, tenths: true)) to \(clockLabel(end, tenths: true))."
@@ -417,6 +426,53 @@ private struct PlayerTimeline: View {
     }
 
     var body: some View {
+        HStack(spacing: VSpace.tight) {
+            slider
+            let next = watched.nextHighlight(after: lastHighlight)
+            let label = next.map { "Jump to replayed section at \(clockLabel($0.start)), \(passLabel($0.passes))" }
+            Button {
+                jump(to: next)
+            } label: {
+                Label("Jump to Replayed Section", systemImage: "chart.bar.fill")
+            }
+            .labelStyle(.iconOnly)
+            .disabled(next == nil)
+            .accessibilityLabel(label ?? "Jump to Replayed Section")
+            .help(label.map { "\($0) (H)" } ?? "Sections watched more than once will appear here")
+            .onReceive(replayKey) { jump(to: next) }
+        }
+        .task(id: HistoryKey(watchTime: entry.watchTime, duration: controller.duration)) {
+            guard entry.watchTime > 0, controller.duration > 0, let catalog else {
+                watched = WatchedTimeline()
+                lastHighlight = nil
+                return
+            }
+            let id = entry.id
+            let duration = controller.duration
+            let result = await Task.detached(priority: .utility) {
+                let stats = try? catalog.playbackStats(entryID: id)
+                return WatchedTimeline(segments: stats?.segments ?? [], duration: duration)
+            }.value
+            if !Task.isCancelled { watched = result }
+        }
+    }
+
+    private func jump(to section: WatchedSegment?) {
+        guard let section else { return }
+        controller.seek(to: section.start)
+        lastHighlight = section.start
+    }
+
+    private struct HistoryKey: Equatable {
+        let watchTime: Double
+        let duration: Double
+    }
+
+    private func passLabel(_ count: Int) -> String {
+        count == 1 ? "viewed once" : "viewed \(count) times"
+    }
+
+    private var slider: some View {
         GeometryReader { layout in
             let width = max(1, layout.size.width)
             let trackWidth = max(1, width - 2 * trackInset)
@@ -434,6 +490,14 @@ private struct PlayerTimeline: View {
                 case .active(let point): hover = min(1, max(0, (point.x - trackInset) / trackWidth))
                 case .ended: hover = nil
                 }
+            }
+            .overlay(alignment: .bottom) {
+                WatchedTimelineMarks(timeline: watched, duration: controller.duration)
+                    .padding(.horizontal, trackInset)
+                    .frame(height: 5)
+                    .offset(y: 4)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
             .overlay(alignment: .top) {
                 LoopTimelineMarks(start: controller.loopStart, end: controller.loopEnd, duration: controller.duration)
@@ -453,7 +517,9 @@ private struct PlayerTimeline: View {
                         if let frame = frames.min(by: { abs($0.time - time) < abs($1.time - time) }) {
                             TimelineStill(url: frame.url)
                         }
-                        Text(clockLabel(time)).font(.caption2.monospacedDigit())
+                        let passes = watched.passes(at: time)
+                        Text(passes > 0 ? "\(clockLabel(time)) · \(passes)×" : clockLabel(time))
+                            .font(.caption2.monospacedDigit())
                     }
                     .padding(.horizontal, 5).padding(.vertical, 3)
                     .fixedSize()
@@ -487,6 +553,27 @@ private struct PlayerTimeline: View {
                 delay = min(delay * 2, .seconds(60))
             }
         }
+    }
+}
+
+private struct WatchedTimelineMarks: View {
+    let timeline: WatchedTimeline
+    let duration: Double
+
+    var body: some View {
+        Canvas { context, size in
+            guard duration > 0, !timeline.segments.isEmpty else { return }
+            let maxPasses = max(2, timeline.highlights.first?.passes ?? 2)
+            for segment in timeline.segments {
+                let x = size.width * (segment.start / duration)
+                let end = size.width * min(1, segment.end / duration)
+                let intensity = log(Double(segment.passes)) / log(Double(maxPasses))
+                let height = 2 + intensity * (size.height - 2)
+                let rect = CGRect(x: x, y: size.height - height, width: end - x, height: height)
+                context.fill(Path(rect), with: .color(.white.opacity(0.55 + intensity * 0.45)))
+            }
+        }
+        .shadow(color: .black.opacity(0.9), radius: 1, y: 1)
     }
 }
 

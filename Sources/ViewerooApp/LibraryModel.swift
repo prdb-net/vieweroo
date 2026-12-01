@@ -12,7 +12,7 @@ enum CinemaRecommendationCount: Int, CaseIterable {
 enum Gate { case starting, setup, locked, ready, failed }
 
 enum Shelf: Hashable {
-    case studios, all, favorites, liked, tags, frequent, playlists, settings, sources
+    case studios, all, inbox, favorites, liked, tags, frequent, playlists, settings, sources
     case studio(String, siteID: String? = nil), performer(PRDBPerformer), playlist(Int64), tag(Int64)
 }
 
@@ -47,7 +47,13 @@ final class LibraryModel {
     var pinEnabled = false
     var libraries: [CatalogLibrary] = []
     var sources: [CatalogSource] = []
-    var entries: [CatalogEntry] = [] { didSet { collectionRevision &+= 1 } }
+    private(set) var inboxCount = 0
+    var entries: [CatalogEntry] = [] {
+        didSet {
+            collectionRevision &+= 1
+            inboxCount = entries.count(where: \.inInbox)
+        }
+    }
     var studioCovers: [String: CatalogCover] = [:]
     var favoriteStudioIDs: Set<String> = []
     var studioDirectory = StudioDirectory() { didSet { collectionRevision &+= 1 } }
@@ -94,6 +100,7 @@ final class LibraryModel {
     private static let cinemaCountKey = "cinemaRecommendationCount"
     private static let cinemaSuggestionsKey = "showsCinemaSuggestions"
     var playing: Bool { mainPlayer.entryID != nil }
+    var offlineTransfer: OfflinePlaylistTransfer?
     var scanBusy: Bool { libraryID.map { scans[$0] != nil } ?? false }
     var scanningFolder: String? { libraryID.flatMap { scans[$0]?.current?.url.lastPathComponent } }
     var lookupActivity: String?
@@ -244,6 +251,7 @@ final class LibraryModel {
     private func stopWork() {
         notice = nil
         work.cancel()
+        offlineTransfer = nil
         work = LibraryWork()
         if let libraryID, scans[libraryID]?.viaAPI == false {
             scans.removeValue(forKey: libraryID)?.task?.cancel()
@@ -463,8 +471,8 @@ final class LibraryModel {
                     libraries = snapshot.libraries
                     sources = snapshot.sources
                     let availabilityChanged = work[.previews] != nil && !scanBusy &&
-                        entries.lazy.filter { $0.availability == .available }.count !=
-                        snapshot.entries.lazy.filter { $0.availability == .available }.count
+                        entries.lazy.filter(\.mediaAvailable).count !=
+                        snapshot.entries.lazy.filter(\.mediaAvailable).count
                     entries = snapshot.entries
                     if availabilityChanged { generatePreviews() }
                     studioCovers = snapshot.studioCovers
@@ -546,7 +554,7 @@ final class LibraryModel {
         do {
             try operation(catalog)
             if notice?.undo != nil { notice = nil }
-            if let entryIDs { refreshEntries(entryIDs) }
+            if let entryIDs { refreshEntries(entryIDs, immediately: true) }
             else {
                 editRevision &+= 1
                 reload()
@@ -567,13 +575,14 @@ final class LibraryModel {
 
     /// Read single entries again after an edit to their own columns. A reaction or recorded
     /// playback then costs one row instead of a snapshot of the library.
-    func refreshEntries(_ ids: Set<Int64>) {
+    func refreshEntries(_ ids: Set<Int64>, immediately: Bool = false) {
         guard phase == .ready, let catalog, !ids.isEmpty else { return }
-        // A snapshot in flight was read before this edit. Let it run again instead.
-        guard work[.snapshot] == nil else {
+        // A snapshot in flight may predate this edit. Background updates can wait for its
+        // replacement. Direct edits need their new values now, e.g. to advance the inbox.
+        if work[.snapshot] != nil {
             editRevision &+= 1
             reload()
-            return
+            if !immediately { return }
         }
         var updated = entries
         var changed = false
@@ -693,7 +702,7 @@ final class LibraryModel {
         guard phase == .ready, selection.libraryID == libraryID, let catalog else { return nil }
         do {
             guard let entry = try catalog.entry(selection.id), entry.libraryID == libraryID,
-                  entry.availability == .available, !suggested || entry.playbackFailure == nil else {
+                  entry.mediaAvailable, !suggested || entry.playbackFailure == nil else {
                 reload()
                 notify("This video is no longer available to play.", kind: .error)
                 return nil
@@ -779,7 +788,7 @@ final class LibraryModel {
     }
 
     nonisolated static func cinemaPlayable(_ entry: CatalogEntry) -> Bool {
-        entry.availability == .available && entry.playbackFailure == nil
+        entry.mediaAvailable && entry.playbackFailure == nil
     }
 
     /// Recorded intervals change Watch History, play counts and the Unplayed filter.

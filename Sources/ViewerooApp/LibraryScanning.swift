@@ -128,7 +128,7 @@ extension LibraryModel {
                 let identity = "\(entry.id):\(entry.fileSize):\(entry.modified)"
                 guard !unreadableVideoInfo.contains(identity) else { continue }
                 do {
-                    guard let probe = try await VideoInfo.probe(entry.url) else {
+                    guard let probe = try await VideoInfo.probe(entry.mediaURL) else {
                         unreadableVideoInfo.insert(identity)
                         continue
                     }
@@ -155,7 +155,7 @@ extension LibraryModel {
         work[.previews]?.cancel()
         let token = UUID()
         previewToken = token
-        let pending = (selection ?? entries).filter { $0.availability == .available }
+        let pending = (selection ?? entries).filter(\.mediaAvailable)
         // A rename keeps the cached video info. Leave a running probe of the library alone.
         if selection == nil { readVideoInfo(in: pending, catalog: catalog) }
         previews = PreviewProgress(phase: .checking)
@@ -173,7 +173,7 @@ extension LibraryModel {
                         running += 1
                         group.addTask { [cache] in
                             do {
-                                _ = try await cache.prepare(media: entry.url, directory: directory)
+                                _ = try await cache.prepare(media: entry.mediaURL, directory: directory)
                                 return (entry, directory, nil)
                             } catch { return (entry, directory, error) }
                         }

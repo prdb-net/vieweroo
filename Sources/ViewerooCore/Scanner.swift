@@ -3,6 +3,16 @@ import Foundation
 import GRDB
 import os
 
+extension Catalog {
+    /// Resolve selected links as well as case variations on case-insensitive volumes.
+    func isInOfflineStorage(_ url: URL) -> Bool {
+        var relationship: FileManager.URLRelationship = .other
+        try? FileManager.default.getRelationship(&relationship, ofDirectoryAt: offlineMediaDirectory.resolvingSymlinksInPath(),
+                                                  toItemAt: url.resolvingSymlinksInPath())
+        return relationship == .same || relationship == .contains
+    }
+}
+
 public struct CatalogScanner: Sendable {
     public let catalog: Catalog
     public init(catalog: Catalog) { self.catalog = catalog }
@@ -82,6 +92,8 @@ public struct CatalogScanner: Sendable {
             outcome = .offline
             return
         }
+        // A selected symbolic link can change its destination between scans.
+        guard !catalog.isInOfflineStorage(source.url) else { throw CatalogError.offlineStorageSource }
         try setReachability(true, source: source, generation: generation)
 
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]
@@ -130,8 +142,14 @@ public struct CatalogScanner: Sendable {
         }
 
         do {
+            let offlineFolderName = catalog.offlineMediaDirectory.lastPathComponent
             for case let file as URL in files {
                 try Task.checkCancellation()
+                if file.lastPathComponent.caseInsensitiveCompare(offlineFolderName) == .orderedSame,
+                   catalog.isInOfflineStorage(file) {
+                    files.skipDescendants()
+                    continue
+                }
                 let supported = ["mp4","m4v","mov"].contains(file.pathExtension.lowercased())
                 guard supported || !nestedSources.isEmpty else { continue }
                 let info: URLResourceValues
@@ -240,7 +258,7 @@ public struct CatalogScanner: Sendable {
             try verifyGeneration(db, sourceID: source.id, generation: generation)
             for file in files {
                 try db.execute(sql: """
-                    INSERT INTO entry(libraryID,path,fileSize,modified) VALUES (?,?,?,?)
+                    INSERT INTO entry(libraryID,path,fileSize,modified,inInbox) VALUES (?,?,?,?,1)
                     ON CONFLICT(libraryID,path) DO UPDATE SET
                         fileSize = excluded.fileSize, modified = excluded.modified, hash = NULL, playbackFailure = NULL, duration = NULL, videoInfo = NULL,
                         matchData = CASE WHEN confirmed THEN matchData END, candidateData = NULL,

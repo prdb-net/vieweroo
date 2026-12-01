@@ -38,6 +38,7 @@ public struct CatalogPlaylist: Identifiable, Hashable, Sendable {
     public let libraryID: Int64
     public let name: String
     public let memberIDs: Set<Int64>
+    public var offlineMemberIDs: Set<Int64> = []
     public let orderedMemberIDs: [Int64]
     public let cover: CatalogCover?
     public var videoCount: Int { memberIDs.count }
@@ -49,7 +50,7 @@ public enum CatalogAvailability: String, Sendable {
 }
 
 public enum CatalogError: LocalizedError {
-    case staleScan, invalidPlaylistOrder, invalidValue, unavailableFolder
+    case staleScan, invalidPlaylistOrder, invalidValue, unavailableFolder, offlineStorageSource
     /// The playback session was removed from Watch History while it was still recording.
     case sessionRemoved
 
@@ -66,6 +67,7 @@ public enum CatalogError: LocalizedError {
         case .invalidPlaylistOrder: "The playlist changed. Reopen it and try again."
         case .invalidValue: "The supplied value is invalid."
         case .unavailableFolder: "The source folder could not be read."
+        case .offlineStorageSource: "Choose an original media folder. Vieweroo manages this folder for offline playback."
         case .sessionRemoved: "The viewing session was removed."
         }
     }
@@ -82,18 +84,37 @@ public final class Catalog: Sendable {
     let database: any DatabaseWriter
     /// Scans and renames of files on disk exclude each other within the process.
     let fileActivity = OSAllocatedUnfairLock(initialState: FileActivity())
+    public let offlineMediaDirectory: URL
     static let retainedBackups = 2
 
     public init(path: String) throws {
-        if path.isEmpty || path == ":memory:" {
-            database = try DatabaseQueue(path: path)
+        let memory = path.isEmpty || path == ":memory:"
+        let container = memory ? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            : URL(fileURLWithPath: path).deletingLastPathComponent()
+        let databaseName = URL(fileURLWithPath: path).lastPathComponent
+        let folderName = memory || databaseName.caseInsensitiveCompare("Catalog.sqlite") == .orderedSame
+            ? ".offline-media" : ".offline-media-" + databaseName
+        let folder = container.appendingPathComponent(folderName, isDirectory: true)
+        offlineMediaDirectory = folder
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in
+            db.add(function: DatabaseFunction("offlinePath", argumentCount: 2) { values in
+                guard let name = String.fromDatabaseValue(values[0]), let size = Int64.fromDatabaseValue(values[1]),
+                      let url = Self.managedOfflineURL(name, in: folder), Self.offlineFile(url, hasSize: size) else { return nil }
+                return url.path
+            })
+        }
+        if memory {
+            database = try DatabaseQueue(path: path, configuration: configuration)
         } else {
-            database = try DatabasePool(path: path)
+            database = try DatabasePool(path: path, configuration: configuration)
             try Self.backUpBeforeMigrating(database, path: path)
         }
         try Self.migrator.migrate(database)
         try finishInterruptedRenames()
         try reindexAfterSystemUpdate()
+        do { try reconcileOfflineStorage() }
+        catch { ViewerooLog.catalog.error("Offline storage cleanup failed (code \((error as NSError).code))") }
     }
 
     /// Unique tag and studio names use Foundation's case-insensitive comparison, which a
@@ -198,6 +219,7 @@ public final class Catalog: Sendable {
     @discardableResult
     public func addSource(libraryID: Int64, url: URL) throws -> CatalogSource {
         guard url.isFileURL else { throw CatalogError.invalidValue }
+        guard !isInOfflineStorage(url) else { throw CatalogError.offlineStorageSource }
         let path = url.standardizedFileURL.path
         return try database.write { db in
             try db.execute(sql: """

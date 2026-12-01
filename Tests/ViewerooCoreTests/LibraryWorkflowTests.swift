@@ -970,3 +970,48 @@ func until(timeout: Duration = .seconds(12), _ condition: @MainActor () -> Bool,
     try await ready(fourth)
     #expect(fourth.shelf == .studios, "A chosen studio overview is kept, also without identified studios")
 }
+
+@MainActor
+@Test func inboxReviewFollowsTheFilteredOrderAndReturnsToTheGrid() async throws {
+    _ = NSApplication.shared
+    let temporary = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    let folder = temporary.appending(path: "Media")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let movie = folder.appending(path: "Set A.mp4")
+    try await writeColorMovie(to: movie)
+    for name in ["Set B", "Other"] {
+        try FileManager.default.copyItem(at: movie, to: folder.appending(path: name + ".mp4"))
+    }
+    let suite = "vieweroo.inbox." + UUID().uuidString
+    let preferences = try #require(UserDefaults(suiteName: suite))
+    defer { preferences.removePersistentDomain(forName: suite) }
+    let server = WorkflowServer()
+    let model = LibraryModel(access: AccessController(store: WorkflowSecrets(), authenticate: { false }),
+                             client: PRDBClient { try await server.respond(to: $0) },
+                             preferences: preferences, directory: temporary.appending(path: "Support"),
+                             cache: PreviewCache(root: temporary.appending(path: "Cache")))
+    model.start()
+    defer { model.conceal(.locked) }
+    try await model.configure(key: "fixture")
+    model.createLibrary("Movies")
+    model.addSources([folder])
+    try await until { model.inboxCount == 3 && !model.scanBusy }
+    model.browse(.inbox)
+    #expect(model.videoSort == .added && Shelf(landingName: "inbox") == .inbox)
+    model.search("Set")
+    let visible = model.visibleVideos
+    try #require(visible.count == 2)
+    model.openDetail(visible[0].id)
+    #expect(model.change { try $0.setTags(entryID: visible[0].id, tags: ["Checked"]) })
+    model.markOrganized(visible[0])
+    #expect(model.detailID == visible[1].id && model.inboxCount == 2)
+    model.markOrganized(visible[1])
+    #expect(model.shelf == .inbox && model.detailID == nil && model.visibleVideos.isEmpty)
+    #expect(model.inboxCount == 1 && model.query == "Set")
+    model.undoBulkEdit(try #require(model.notice))
+    try await until { model.visibleVideos.map(\.id) == [visible[1].id] }
+    model.browse(.all)
+    #expect(model.visibleVideos.count == 3)
+    #expect(model.visibleVideos.first { $0.id == visible[0].id }?.tags == ["Checked"])
+}

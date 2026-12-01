@@ -8,7 +8,8 @@ extension Catalog {
 
     static func fetchPlaylists(_ db: Database, libraryID: Int64) throws -> [CatalogPlaylist] {
         let items = try Row.fetchAll(db, sql: """
-            SELECT playlistID, entryID FROM playlistItem WHERE libraryID = ? ORDER BY playlistID, position
+            SELECT i.playlistID, i.entryID, o.entryID AS saved FROM playlistItem i
+            LEFT JOIN offlineItem o USING(playlistID, entryID) WHERE i.libraryID = ? ORDER BY i.playlistID, i.position
             """, arguments: [libraryID])
         let members = Dictionary(grouping: items) { $0["playlistID"] as Int64 }
         return try Row.fetchAll(db, sql: """
@@ -19,7 +20,8 @@ extension Catalog {
                 let id: Int64 = row["id"]
                 let ids: [Int64] = members[id]?.map { $0["entryID"] } ?? []
                 return CatalogPlaylist(id: id, libraryID: row["libraryID"], name: row["name"],
-                                       memberIDs: Set(ids), orderedMemberIDs: ids, cover: CatalogCover(row),
+                                       memberIDs: Set(ids), offlineMemberIDs: Set(members[id, default: []].compactMap { $0["saved"] as Int64? }),
+                                       orderedMemberIDs: ids, cover: CatalogCover(row),
                                        lastOpenedOrder: row["lastOpenedOrder"])
             }
     }
