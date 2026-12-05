@@ -70,7 +70,7 @@ Open **Vieweroo → Settings…** (⌘,), enable **Local catalog API** and choos
 
 ## Send a library’s metadata to Pacanido
 
-Use Pacanido 0.1.0-rc.4 or later. In Pacanido, scan the destination videos and give the Vieweroo provider write access under **Libraries → destination library → Access → Metadata providers**. In **Vieweroo → Settings → Pacanido → Manage Connection…**, enter the server URL and provider key once. Use HTTPS for a remote server or HTTP on localhost. Vieweroo verifies the key and stores the connection in this Mac’s owner-only settings database.
+Use Pacanido 0.1.0-rc.4 or later. In Pacanido, scan the destination videos and give the Vieweroo provider write access under **Libraries → destination library → Access → Metadata providers**. In **Vieweroo → Settings → Pacanido → Manage Connection…**, enter the server URL and provider key once. Use an HTTP or HTTPS URL with a hostname or IP address, for example `http://media.example:8080`. HTTP sends the provider key and metadata unencrypted. Vieweroo verifies the key and stores the connection in this Mac’s owner-only settings database.
 
 Open **Library Settings → Send Metadata…** in the source library and choose the Pacanido destination by name. Vieweroo lists writable destinations, preselects a sole destination for an unmapped library and remembers your choice. You can also set up the shared connection from this sheet. After changing grants in Pacanido, refresh the list. When upgrading an existing setup, enter the provider key once. Vieweroo recognizes a saved destination if the server and library still match. [Pacanido provider API](https://github.com/datavisionzero/pacanido/blob/v0.1.0-rc.4/contracts/README.md)
 

@@ -19,6 +19,40 @@ private func provider(rows: Any, status: Int = 200) throws -> PacanidoProvider {
 }
 
 struct PacanidoDiscoveryTests {
+    @Test func remoteHTTPServersRetainTheirHostPortAndBasePath() throws {
+        for (input, expected) in [
+            ("HTTP://media.example:80/backend/", "http://media.example/backend"),
+            ("http://192.0.2.8:8080", "http://192.0.2.8:8080"),
+            ("http://[2001:db8::8]:8000", "http://[2001:db8::8]:8000")
+        ] {
+            let connection = try PacanidoConnection(server: input, providerKey: "fixture")
+            #expect(try JSONDecoder().decode(PacanidoConnection.self, from: JSONEncoder().encode(connection)).server.absoluteString == expected)
+        }
+        for invalid in ["ftp://media.example", "http://user@media.example", "http://media.example/?token=key"] {
+            #expect(throws: PacanidoError.self) { try PacanidoConnection.serverURL(invalid) }
+        }
+    }
+
+    @Test func httpTransportSendsAuthenticatedDiscoveryAndJSON() async throws {
+        let body = Data(#"{"title":"Test"}"#.utf8)
+        let discovery = try CatalogResponse([String]())
+        let receipt = try CatalogResponse("received")
+        let server = try CatalogAPIServer(key: "fixture", port: 0) { method, target, bytes in
+            if method == "GET" && target == "/backend/api/provider/libraries" {
+                return discovery
+            }
+            #expect(method == "POST" && target == "/backend/api/provider/libraries/imports" && bytes == body)
+            return receipt
+        }
+        defer { server.stop() }
+        let port = try await startCatalogTestServer(server)
+        let connection = try PacanidoConnection(server: "http://127.0.0.1:\(port)/backend", providerKey: "fixture")
+        let api = PacanidoProvider(connection)
+        #expect(try await api.libraries().isEmpty)
+        let response = try await api.request("imports", method: "POST", body: body, idempotencyKey: "fixture-write")
+        #expect(try JSONDecoder().decode(String.self, from: response) == "received")
+    }
+
     @Test func validProviderWithoutGrantsIsDistinctFromRevokedKey() async throws {
         #expect(try await provider(rows: []).libraries().isEmpty)
         do {

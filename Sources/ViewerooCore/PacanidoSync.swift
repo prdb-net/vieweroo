@@ -18,11 +18,13 @@ public struct PacanidoSyncReport: Sendable, Equatable {
 
 enum PacanidoError: LocalizedError {
     case configuration, libraryID, token, response, ambiguousRecord
+    case transport(String)
     case http(Int, String?)
 
     var errorDescription: String? {
         switch self {
-        case .configuration: "Enter an HTTPS server URL, or use HTTP on localhost."
+        case .configuration: "Enter an HTTP or HTTPS server URL."
+        case .transport(let reason): "Pacanido connection failed. \(reason)."
         case .libraryID: "Select a Pacanido library."
         case .token: "Enter a Pacanido provider key."
         case .response: "Pacanido returned an unexpected response. Check the server URL and API version."

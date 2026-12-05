@@ -29,8 +29,7 @@ public struct PacanidoConnection: Codable, Equatable, Sendable {
         guard var components = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
               let host = components.host?.lowercased(), !host.isEmpty,
               components.user == nil, components.password == nil, components.query == nil, components.fragment == nil,
-              let scheme = components.scheme?.lowercased(), scheme == "https" ||
-                (scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host))
+              let scheme = components.scheme?.lowercased(), scheme == "https" || scheme == "http"
         else { throw PacanidoError.configuration }
         components.host = host
         components.scheme = scheme
@@ -71,6 +70,10 @@ public struct PacanidoProvider: Sendable {
     private let transport: Transport
 
     public init(_ connection: PacanidoConnection) {
+        if connection.server.scheme == "http" {
+            self.init(connection, transport: PacanidoHTTPTransport.send)
+            return
+        }
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCredentialStorage = nil
