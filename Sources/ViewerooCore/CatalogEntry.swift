@@ -126,13 +126,17 @@ public struct StudioOptionsCache: Sendable {
 }
 
 extension Catalog {
-    static let entryQuery = """
-        SELECT e.*, length(e.candidateData) AS candidateBytes,
-            (SELECT offlinePath(filename, e.fileSize) FROM offlineCopy WHERE entryID = e.id) AS offlinePath,
+    static let entryCollectionsSQL = """
             (SELECT json_group_array(json_object('id', id, 'name', name, 'siteID', siteID)) FROM
                 (SELECT id, name, siteID FROM entryStudio WHERE entryID = e.id ORDER BY id)) AS additionalStudios,
             (SELECT json_group_array(name) FROM
-                (SELECT t.name FROM tagItem i JOIN tag t ON t.id = i.tagID WHERE i.entryID = e.id ORDER BY t.name)) AS tags,
+                (SELECT t.name FROM tagItem i JOIN tag t ON t.id = i.tagID WHERE i.entryID = e.id ORDER BY t.name)) AS tags
+        """
+
+    static let entryQuery = """
+        SELECT e.*, length(e.candidateData) AS candidateBytes,
+            (SELECT offlinePath(filename, e.fileSize) FROM offlineCopy WHERE entryID = e.id) AS offlinePath,
+            \(entryCollectionsSQL),
             (SELECT COUNT(*) FROM \(visibleSessions) s WHERE s.entryID = e.id) AS playCount,
             (SELECT COALESCE(SUM(s.watchTime),0) FROM \(visibleSessions) s
                 WHERE s.entryID = e.id) AS watchTime,

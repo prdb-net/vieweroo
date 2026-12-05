@@ -5,6 +5,7 @@ struct LibrarySettingsView: View {
     let model: LibraryModel
     let library: CatalogLibrary
     @State private var renaming = false
+    @State private var exporting = false
     @State private var deleting = false
 
     var body: some View {
@@ -33,6 +34,16 @@ struct LibrarySettingsView: View {
                     Button("Manage Folders…") { model.browse(.sources) }
                 }
                 Divider()
+                HStack(spacing: VSpace.group) {
+                    VStack(alignment: .leading, spacing: VSpace.unit) {
+                        Text("Pacanido").font(.headline)
+                        Text("Send metadata for videos matched by file hash.")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Send Metadata…") { exporting = true }
+                }
+                Divider()
                 Button(role: .destructive) { deleting = true } label: {
                     // A bordered destructive button is not tinted on macOS.
                     Text("Delete Library…").foregroundStyle(.red)
@@ -42,6 +53,10 @@ struct LibrarySettingsView: View {
             .padding(VSpace.section)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(BrowseScrollAnchor(position: model.visit.scroll))
+        }
+        .sheet(isPresented: $exporting) {
+            PacanidoExportView(model: model, library: library)
+                .id(library.id)
         }
         .sheet(isPresented: $renaming) {
             NameForm(title: "Rename Library", action: "Rename", name: library.name) { name, onFailure in

@@ -28,11 +28,11 @@ public enum PRDBError: Error, LocalizedError, Equatable {
     }
 }
 
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+final class NoRedirects: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask,
                     willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                     completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        // X-Api-Key is a custom header and must never follow a redirect to another host.
+        // Keep provider credentials and metadata at the configured destination.
         completionHandler(nil)
     }
 }

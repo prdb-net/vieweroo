@@ -57,9 +57,16 @@ public struct StudioDirectory: Sendable {
     }
 
     public func studio(for entry: CatalogEntry) -> StudioOption {
-        let matched = entry.manualStudio == nil ? entry.match?.studio : nil
-        return resolve(name: entry.studio ?? "Unknown Studio", siteID: entry.manualSiteID ?? matched?.id,
-                       creator: matched?.creator)
+        primaryStudio(manualName: entry.manualStudio, manualSiteID: entry.manualSiteID,
+                      matched: entry.match?.studio, detected: entry.detectedStudio)
+            ?? resolve(name: "Unknown Studio", siteID: nil)
+    }
+
+    private func primaryStudio(manualName: String?, manualSiteID: String?, matched: PRDBStudio?,
+                               detected: String?) -> StudioOption? {
+        let linked = manualName == nil ? matched : nil
+        guard let name = manualName ?? linked?.name ?? detected else { return nil }
+        return resolve(name: name, siteID: manualSiteID ?? linked?.id, creator: linked?.creator)
     }
 
     public func resolve(name: String, siteID: String?, creator: CreatorAccount? = nil) -> StudioOption {
@@ -74,10 +81,17 @@ public struct StudioDirectory: Sendable {
 
     /// The primary studio comes first, followed by additional assignments in insertion order.
     public func assignedStudios(for entry: CatalogEntry) -> [StudioOption] {
-        var result = entry.studio == nil ? [] : [studio(for: entry)]
-        guard !entry.additionalStudios.isEmpty else { return result }
+        assignedStudios(manualName: entry.manualStudio, manualSiteID: entry.manualSiteID, matched: entry.match?.studio,
+                        detected: entry.detectedStudio, additional: entry.additionalStudios)
+    }
+
+    func assignedStudios(manualName: String?, manualSiteID: String?, matched: PRDBStudio?, detected: String?,
+                         additional: [StudioAssignment]) -> [StudioOption] {
+        let primary = primaryStudio(manualName: manualName, manualSiteID: manualSiteID, matched: matched, detected: detected)
+        var result = primary.map { [$0] } ?? []
+        guard !additional.isEmpty else { return result }
         var ids = Set(result.map(\.id))
-        for assignment in entry.additionalStudios {
+        for assignment in additional {
             let option = resolve(name: assignment.name, siteID: assignment.siteID)
             if ids.insert(option.id).inserted { result.append(option) }
         }
