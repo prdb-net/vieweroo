@@ -118,6 +118,17 @@ public final class AccessController {
         if try apiKey() == key { try store.write(nil, account: Self.keyAccount) }
     }
 
+    private static let pacanidoAccount = "Pacanido provider connection"
+
+    public func pacanidoConnection() throws -> PacanidoConnection? {
+        guard let data = try store.read(Self.pacanidoAccount) else { return nil }
+        return try JSONDecoder().decode(PacanidoConnection.self, from: data)
+    }
+
+    public func storePacanidoConnection(_ connection: PacanidoConnection?) throws {
+        try store.write(try connection.map { try JSONEncoder().encode($0) }, account: Self.pacanidoAccount)
+    }
+
     private static let catalogAccount = "Local catalog API key"
 
     public func catalogKey() throws -> String? {

@@ -645,12 +645,45 @@ final class LibraryModel {
     func createLibrary(_ name: String, onFailure: ((String) -> Void)? = nil) -> Bool {
         change("Library created", onFailure: onFailure) { db in selectLibrary(try db.createLibrary(name: name).id) }
     }
+    private(set) var pacanidoConnectionRevision = 0
+
+    func setPacanidoConnection(_ connection: PacanidoConnection?) throws {
+        guard phase == .ready else { throw CancellationError() }
+        try access.storePacanidoConnection(connection)
+        work[.pacanido]?.cancel()
+        pacanidoConnectionRevision += 1
+    }
+
+    var suggestedPacanidoServer: String {
+        if let libraryID, let server = pacanidoDestination(for: libraryID)["server"] { return server }
+        let servers = Set(libraries.compactMap { pacanidoDestination(for: $0.id)["server"] })
+        return servers.count == 1 ? servers.first ?? "" : ""
+    }
+
+    func pacanidoSelection(for id: Int64, server: URL, writable: [PacanidoLibrary]) -> UUID? {
+        let saved = pacanidoDestination(for: id)
+        if saved.isEmpty { return writable.count == 1 ? writable[0].id : nil }
+        guard let base = saved["server"], (try? PacanidoConnection.serverURL(base)) == server,
+              let value = saved["library"], let uuid = UUID(uuidString: value),
+              writable.contains(where: { $0.id == uuid }) else { return nil }
+        return uuid
+    }
+
+    func pacanidoDestination(for id: Int64) -> [String: String] {
+        preferences.dictionary(forKey: "pacanidoDestination.\(id)") as? [String: String] ?? [:]
+    }
+
+    func rememberPacanidoDestination(server: String, library: String, for id: Int64) {
+        preferences.set(["server": server, "library": library], forKey: "pacanidoDestination.\(id)")
+    }
+
     func deleteLibrary() {
         guard let libraryID else { return }
         let deleted = change("Library deleted") { db in
             scans.removeValue(forKey: libraryID)?.task?.cancel()
             stopWork()
             try db.deleteLibrary(libraryID)
+            preferences.removeObject(forKey: "pacanidoDestination.\(libraryID)")
             var landings = preferences.dictionary(forKey: Self.landingKey) as? [String: String] ?? [:]
             landings[String(libraryID)] = nil
             preferences.set(landings, forKey: Self.landingKey)

@@ -2,7 +2,7 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     private enum Editor: String, Identifiable {
-        case pin, key
+        case pin, key, pacanido
         var id: Self { self }
     }
 
@@ -26,6 +26,10 @@ struct GeneralSettingsView: View {
             if let status = model.networkStatus {
                 Text(status).font(.callout).foregroundStyle(.secondary)
                 if model.subscriptionRequired { IconActionButton(.refresh, "Retry PRDB", action: model.retrySubscription) }
+            }
+            Divider()
+            LabeledContent("Pacanido") {
+                Button("Manage Connection…") { editor = .pacanido }
             }
             Divider()
             VStack(alignment: .leading, spacing: VSpace.tight) {
@@ -76,6 +80,7 @@ struct GeneralSettingsView: View {
             switch selected {
             case .pin: PrivacyView(model: model)
             case .key: PRDBKeyForm(model: model)
+            case .pacanido: PacanidoConnectionForm(model: model)
             }
         }
     }

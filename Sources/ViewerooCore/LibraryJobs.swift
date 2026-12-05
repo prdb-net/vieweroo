@@ -12,6 +12,19 @@ public enum LibraryJobs {
         let detectedStudio: String?
         let sourcePath: String?
         var url: URL { URL(fileURLWithPath: path, isDirectory: false) }
+
+        /// A file may have been replaced since discovery while its old metadata is still in the catalog.
+        func computeHash() throws -> String? {
+            func checkFile() throws {
+                let info = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                guard info.fileSize.map(Int64.init) == fileSize, info.contentModificationDate?.timeIntervalSince1970 == modified
+                else { throw CatalogError.staleScan }
+            }
+            try checkFile()
+            let hash = try OSHash.compute(url: url)
+            try checkFile()
+            return hash
+        }
     }
 
     // Advance by primary key even if a file could not be read and remains pending.
@@ -48,7 +61,7 @@ public enum LibraryJobs {
                                  matching: "hash IS NULL AND fileSize >= 131072") { batch in
             for entry in batch {
                 try Task.checkCancellation()
-                guard let hash = try? OSHash.compute(url: entry.url) else { continue }
+                guard let hash = try? entry.computeHash() else { continue }
                 try catalog.setHash(entryID: entry.id, hash: hash, fileSize: entry.fileSize, modified: entry.modified)
             }
         }
@@ -154,7 +167,7 @@ public enum LibraryJobs {
                 counts.attempted += 1
                 var hash = entry.hash
                 if hash == nil && entry.fileSize >= 131072 {
-                    do { hash = try OSHash.compute(url: entry.url) }
+                    do { hash = try entry.computeHash() }
                     catch {
                         counts.hashReadErrors += 1
                         continue

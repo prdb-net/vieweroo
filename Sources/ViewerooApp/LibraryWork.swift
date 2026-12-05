@@ -4,7 +4,7 @@
 @MainActor
 final class LibraryWork {
     enum Slot: CaseIterable {
-        case offlineCopies, lookups, availability, videoInfo, previews, snapshot, playbackRefresh, studioRecognition
+        case pacanido, offlineCopies, lookups, availability, videoInfo, previews, snapshot, playbackRefresh, studioRecognition
     }
 
     private var tasks: [Slot: Task<Void, Never>] = [:]

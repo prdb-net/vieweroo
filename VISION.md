@@ -66,13 +66,15 @@ How you find something again depends on what you remember. A title you saved is 
 
 ## Privacy on launch and while locked
 
-Your viewing history, ratings, favorites, playlists, and tags stay in the local database. Vieweroo uses the public PRDB API to match titles and retrieve metadata.
+Your viewing history, ratings, favorites and playlists stay in the local database. Vieweroo uses the public PRDB API to match titles and retrieve metadata.
 
 Open **Vieweroo → Settings…** for PIN protection and PRDB access across libraries. With optional PIN protection enabled, the first thing you see when you open Vieweroo is the PIN prompt. You can also lock the library while using it. Locking stops playback and hides titles, thumbnails, the current video frame, and personal lists in every window. macOS window previews should also keep the collection out of view while the app is locked.
 
 Use your current PIN to change it. If you forget it, authenticate with your macOS user account to set a new PIN and keep your library.
 
 A companion app on the same Mac can organize the catalog when you enable **Local catalog API** in Vieweroo’s global settings. One revocable key covers all libraries. The app can discover libraries and entries, refresh a library’s source folders without switching the open library, rename a video file in its folder, list, create and assign tags, correct a display title, supply a description or poster, and add several studios to a video in one request. Repeating an import preserves all existing memberships. File renames preserve each library’s viewing history for that file. Local metadata survives rescans and is available offline. Locking Vieweroo suspends API access.
+
+Connect your Pacanido server once in **Vieweroo → Settings**. From **Library Settings**, choose a writable destination library by name and send descriptive metadata and tags from the active library to your own Pacanido backend. Vieweroo acts as a provider for videos that Pacanido has already discovered. Only files with a unique matching OSHash and byte size qualify. The transfer is manual and shows how many videos were updated, unchanged or skipped and where conflicts occurred.
 
 ## After the MVP
 
