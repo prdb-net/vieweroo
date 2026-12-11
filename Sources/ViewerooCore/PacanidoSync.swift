@@ -8,7 +8,10 @@ public struct PacanidoSyncReport: Sendable, Equatable {
     public internal(set) var missingLocalHash = 0
     public internal(set) var noRemoteMatch = 0
     public internal(set) var matchedWithoutMetadata = 0
-    public var skipped: Int { missingLocalHash + noRemoteMatch + matchedWithoutMetadata }
+    public internal(set) var takenOver = 0
+    public internal(set) var ownershipRequired = 0
+    public internal(set) var locked = 0
+    public var skipped: Int { missingLocalHash + noRemoteMatch + matchedWithoutMetadata + ownershipRequired + locked }
     public internal(set) var conflicts = 0
     public internal(set) var rejected = 0
     public var processed: Int { sent + unchanged + skipped + conflicts + rejected }
@@ -26,11 +29,11 @@ enum PacanidoError: LocalizedError {
         case .configuration: "Enter an HTTP or HTTPS server URL."
         case .transport(let reason): "Pacanido connection failed. \(reason)."
         case .libraryID: "Select a Pacanido library."
-        case .token: "Enter a Pacanido provider key."
+        case .token: "Enter a Pacanido API key."
         case .response: "Pacanido returned an unexpected response. Check the server URL and API version."
         case .ambiguousRecord: "More than one Pacanido record matches this metadata."
-        case .http(401, _): "Pacanido rejected the provider key. Update the connection with a valid key."
-        case .http(403, _): "Grant this provider write access in Pacanido under Libraries → Access → Metadata providers."
+        case .http(401, _): "Pacanido rejected the API key. Update the connection with a valid key."
+        case .http(403, _): "Grant this API key write access to the destination library in Pacanido."
         case .http(404, _): "Pacanido could not find this endpoint. Check the server URL and use Pacanido 0.1.0-rc.4 or later."
         case .http(429, _): "Pacanido is limiting requests. Try again later."
         case .http(let status, _): "Pacanido returned HTTP \(status). Check the destination and try again."
@@ -81,7 +84,8 @@ struct PacanidoProfile: Decodable {
     static let personSlot = "people.externalId1"
     static let viewerooSlots = [videoSlot: "PRDB title ID", personSlot: "PRDB performer ID"]
 
-    let providerProfileId: String
+    let profileId: String?
+    let providerProfileId: String? // Used before Pacanido rc.12.
     let revision: Int
     let definition: Definition?
 
@@ -160,11 +164,13 @@ public struct PacanidoSync: Sendable {
             _ = try await request("profile", method: "PUT", body: JSONEncoder().encode(["providerProfileId": id]))
             current = try await get("profile")
         }
-        guard !current.providerProfileId.isEmpty, current.revision > 0 else { throw PacanidoError.response }
+        guard let id = current.profileId ?? current.providerProfileId, !id.isEmpty, current.revision > 0 else {
+            throw PacanidoError.response
+        }
         return current
     }
 
-    public func send(_ entries: [PacanidoEntry],
+    public func send(_ entries: [PacanidoEntry], takeOwnership: Bool = false,
                      progress: @Sendable (PacanidoSyncReport) async -> Void = { _ in }) async throws -> PacanidoSyncReport {
         let files = try await hashSnapshot()
         var report = PacanidoSyncReport()
@@ -242,11 +248,16 @@ public struct PacanidoSync: Sendable {
                 if entry.performers.contains(where: { ambiguousNames.contains($0.name.folding(options: .caseInsensitive, locale: nil)) }) {
                     throw PacanidoError.ambiguousRecord
                 }
-                if try await submit(entry, file: file, profile: profile, records: &records) {
+                if try await submit(entry, file: file, profile: profile, records: &records,
+                                    takeOwnership: takeOwnership, takenOver: &report.takenOver) {
                     report.sent += 1
                 } else {
                     report.unchanged += 1
                 }
+            } catch PacanidoError.http(403, "not_owner") {
+                report.ownershipRequired += 1
+            } catch PacanidoError.http(409, "video_locked") {
+                report.locked += 1
             } catch PacanidoError.http(409, let code) where
                 ["stale_file", "stale_record", "duplicate_name", "conflict"].contains(code) {
                 records = PacanidoRecordIndex()
@@ -255,8 +266,12 @@ public struct PacanidoSync: Sendable {
                 report.rejected += 1
             } catch PacanidoError.ambiguousRecord {
                 report.conflicts += 1
-            } catch PacanidoError.http(404, "unknown_video") {
+            } catch PacanidoError.http(404, "unknown_video"), PacanidoError.http(412, "stale_revision") {
                 report.conflicts += 1
+            } catch {
+                // A takeover may have committed before its metadata import failed.
+                await progress(report)
+                throw error
             }
             await progress(report)
         }

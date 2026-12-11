@@ -13,6 +13,7 @@ struct PacanidoExportView: View {
     @State private var loading = true
     @State private var loadedRevision: Int?
     @State private var discoveryMessage: String?
+    @State private var takeOwnership = false
     @State private var running = false
     @State private var status: String?
     @State private var report: PacanidoSyncReport?
@@ -31,6 +32,7 @@ struct PacanidoExportView: View {
             if let connection {
                 HStack {
                     Picker("Destination library", selection: Binding(get: { selected }, set: { id in
+                        takeOwnership = false
                         selected = id
                         status = nil
                         report = nil
@@ -64,9 +66,15 @@ struct PacanidoExportView: View {
                 Text(discoveryMessage).font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("On the first import, Pacanido locks an unassigned library to the Vieweroo provider profile.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if selected != nil {
+                Toggle("Take ownership of matched videos that need changes", isOn: $takeOwnership)
+                    .disabled(running)
+                if takeOwnership {
+                    Text("The API key will own each affected video and all its versions. Existing artwork and unrelated metadata are kept. Locked videos are skipped.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if let status {
                 HStack {
                     if running { ProgressView().controlSize(.small) }
@@ -78,8 +86,16 @@ struct PacanidoExportView: View {
                     .monospacedDigit()
                 Text("\(report.sent) sent · \(report.unchanged) unchanged · \(report.skipped) skipped · \(report.conflicts) conflicts · \(report.rejected) rejected")
                     .font(.callout).monospacedDigit()
-                if report.skipped > 0 {
+                if report.missingLocalHash + report.noRemoteMatch + report.matchedWithoutMetadata > 0 {
                     Text("\(report.missingLocalHash) lacked a local hash, \(report.noRemoteMatch) had no matching Pacanido file, and \(report.matchedWithoutMetadata) matched but had no descriptive metadata.")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if report.takenOver > 0 {
+                    Text("Videos taken over: \(report.takenOver)").font(.callout).monospacedDigit()
+                }
+                if report.ownershipRequired > 0 || report.locked > 0 {
+                    Text("Pacanido skipped \(report.ownershipRequired) changes that require ownership and \(report.locked) changes to locked videos.")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -110,6 +126,7 @@ struct PacanidoExportView: View {
         let revision = model.pacanidoConnectionRevision
         loading = true
         loadedRevision = nil
+        takeOwnership = false
         selected = nil
         writable = []
         discoveryMessage = nil
@@ -119,7 +136,7 @@ struct PacanidoExportView: View {
         do {
             connection = try model.access.pacanidoConnection()
             guard let connection else {
-                discoveryMessage = "Set up your server and provider key once to choose a destination."
+                discoveryMessage = "Set up your server and API key once to choose a destination."
                 return
             }
             let rows = try await PacanidoProvider(connection).libraries()
@@ -130,8 +147,8 @@ struct PacanidoExportView: View {
             selected = model.pacanidoSelection(for: library.id, server: connection.server, writable: writable)
             loadedRevision = revision
             if writable.isEmpty {
-                let reason = rows.isEmpty ? "This provider has no library access." : "This provider has read-only access."
-                discoveryMessage = reason + " In Pacanido, open the destination library and grant write access under Access → Metadata providers. Then refresh the list."
+                let reason = rows.isEmpty ? "This API key has no library access." : "This API key has read-only access."
+                discoveryMessage = reason + " In Pacanido, grant the API key write access to the destination library. Then refresh the list."
             } else if selected == nil && !model.pacanidoDestination(for: library.id).isEmpty {
                 discoveryMessage = "Your saved destination is unavailable on this connection. Choose a writable library."
             }
@@ -152,11 +169,13 @@ struct PacanidoExportView: View {
         let client = PacanidoProvider(connection).library(selected)
         model.rememberPacanidoDestination(server: connection.server.absoluteString,
                                           library: selected.uuidString.lowercased(), for: library.id)
+        let claimVideos = takeOwnership
         running = true
         status = "Checking the library…"
         stamp[.pacanido] = Task {
             defer {
                 if model.work === stamp {
+                    takeOwnership = false
                     running = false
                     stamp[.pacanido] = nil
                 }
@@ -166,7 +185,7 @@ struct PacanidoExportView: View {
                 let entries = try await catalog.pacanidoEntries(libraryID: library.id)
                 try Task.checkCancellation()
                 status = "Matching files and sending metadata…"
-                let result = try await client.send(entries) { partial in
+                let result = try await client.send(entries, takeOwnership: claimVideos) { partial in
                     await MainActor.run {
                         if model.work === stamp { report = partial }
                     }

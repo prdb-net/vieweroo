@@ -21,7 +21,7 @@ static bool append_header(struct curl_slist **headers, const char *header) {
 }
 
 const char *pacanido_http_request(const char *url, const char *method, const char *authorization,
-                                  const char *idempotency, const void *body, size_t length,
+                                  const char *idempotency, const char *if_match, const void *body, size_t length,
                                   long timeout, long *status, void (^receive)(const void *, size_t),
                                   bool (^cancelled)(void)) {
     CURL *curl = curl_easy_init();
@@ -30,6 +30,7 @@ const char *pacanido_http_request(const char *url, const char *method, const cha
     CURLcode result = CURLE_OUT_OF_MEMORY;
     if (!append_header(&headers, "Accept: application/json") || !append_header(&headers, authorization) ||
         (idempotency && !append_header(&headers, idempotency)) ||
+        (if_match && !append_header(&headers, if_match)) ||
         (body && !append_header(&headers, "Content-Type: application/json"))) goto finish;
 
 #define SET_OPTION(option, value) do { result = curl_easy_setopt(curl, option, value); if (result != CURLE_OK) goto finish; } while (0)

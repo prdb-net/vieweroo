@@ -108,7 +108,7 @@ public struct PacanidoProvider: Sendable {
     }
 
     func request(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Data? = nil,
-                 idempotencyKey: String? = nil) async throws -> Data {
+                 idempotencyKey: String? = nil, ifMatch: Int? = nil) async throws -> Data {
         try Task.checkCancellation()
         var url = path.isEmpty ? root : root.appending(path: path)
         if !query.isEmpty {
@@ -128,6 +128,7 @@ public struct PacanidoProvider: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
+        if let ifMatch { request.setValue("\"\(ifMatch)\"", forHTTPHeaderField: "If-Match") }
         let (data, response) = try await transport(request)
         guard let http = response as? HTTPURLResponse else { throw PacanidoError.response }
         guard (200..<300).contains(http.statusCode) else {

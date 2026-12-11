@@ -20,11 +20,12 @@ enum PacanidoHTTPTransport {
         guard let url = request.url, url.scheme == "http", let method = request.httpMethod,
               let authorization = request.value(forHTTPHeaderField: "Authorization") else { throw PacanidoError.configuration }
         let idempotency = request.value(forHTTPHeaderField: "Idempotency-Key").map { "Idempotency-Key: " + $0 }
+        let ifMatch = request.value(forHTTPHeaderField: "If-Match").map { "If-Match: " + $0 }
         var status = 0
         var data = Data()
         let body = request.httpBody
         let error = (body ?? Data()).withUnsafeBytes { bytes in
-            pacanido_http_request(url.absoluteString, method, "Authorization: " + authorization, idempotency,
+            pacanido_http_request(url.absoluteString, method, "Authorization: " + authorization, idempotency, ifMatch,
                                   body == nil ? nil : bytes.baseAddress, bytes.count, Int(request.timeoutInterval),
                                   &status, { pointer, count in
                                       if let pointer { data.append(pointer.assumingMemoryBound(to: UInt8.self), count: count) }

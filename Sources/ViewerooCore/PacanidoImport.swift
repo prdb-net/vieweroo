@@ -29,6 +29,7 @@ private struct RemoteVideo: Decodable {
     let title: String
     let description: String?
     let externalId1: String?
+    let locked: Bool?
     let associations: [Association]
 }
 
@@ -59,8 +60,10 @@ private struct ImportDocument: Encodable {
     }
 
     let schemaVersion = "1"
-    let providerProfileId: String
-    let providerProfileRevision: Int
+    let profileId: String?
+    let profileRevision: Int?
+    let providerProfileId: String?
+    let providerProfileRevision: Int?
     let video: Video
     let versions: [Version]
     let studios: [DocumentRecord]
@@ -72,8 +75,10 @@ private struct ImportDocument: Encodable {
 
     // Pacanido represents studio/tag/category membership separately from the records themselves.
     init(entry: PacanidoEntry, title: String, file: PacanidoFile, profile: PacanidoProfile) {
-        providerProfileId = profile.providerProfileId
-        providerProfileRevision = profile.revision
+        profileId = profile.profileId
+        profileRevision = profileId == nil ? nil : profile.revision
+        providerProfileId = profileId == nil ? profile.providerProfileId : nil
+        providerProfileRevision = providerProfileId == nil ? nil : profile.revision
         video = Video(title: title, description: entry.description, externalId1: profile.supportsPRDB(PacanidoProfile.videoSlot) ? entry.prdbTitleID : nil)
         versions = [Version(fileName: file.fileName, hashes: ["oshash": file.hashes["oshash"]?.value?.lowercased() ?? ""],
                             versionLabel: file.versionLabel)]
@@ -132,12 +137,12 @@ extension PacanidoSync {
     /// Each import binds the exact file revision in the same transaction that writes the
     /// video and associations, including updates to files already assigned to a video.
     func submit(_ entry: PacanidoEntry, file: PacanidoFile, profile: PacanidoProfile,
-                records: inout PacanidoRecordIndex) async throws -> Bool {
+                records: inout PacanidoRecordIndex, takeOwnership: Bool, takenOver: inout Int) async throws -> Bool {
         let video: RemoteVideo?
         if let id = file.videoId {
             guard isSafeSegment(id) else { throw PacanidoError.response }
             video = try await get("videos/" + id)
-            guard video?.id == id else { throw PacanidoError.response }
+            guard video?.id == id, let revision = video?.revision, revision > 0, revision < Int.max else { throw PacanidoError.response }
         } else {
             video = nil
         }
@@ -176,11 +181,30 @@ extension PacanidoSync {
         }
         guard changed else { return false }
 
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let payload = try encoder.encode(plan)
-        let key = "vieweroo-" + SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
-        let data = try await request("imports", method: "POST", body: payload, idempotencyKey: key)
+        if video?.locked == true { throw PacanidoError.http(409, "video_locked") }
+        let data: Data
+        do {
+            data = try await postImport(plan)
+        } catch PacanidoError.http(403, "not_owner") {
+            guard takeOwnership, let video, video.locked == false, let identity = file.identity else {
+                throw PacanidoError.http(403, "not_owner")
+            }
+            // Ownership covers the whole video. Recheck the file assignment before claiming it.
+            let rows: [PacanidoFile] = try await pages("files", query: [.init(name: "oshash", value: identity.hash)])
+            let matches = rows.filter { $0.identity == identity }
+            guard matches.count == 1, let match = matches.first, match.libraryId == library,
+                  match.id == file.id, match.videoId == video.id, match.revision == file.revision else {
+                throw PacanidoError.http(409, "stale_file")
+            }
+            // An import with takeover:true replaces metadata and artwork. A takeover-only PATCH
+            // preserves both and advances the video revision once. Bind that revision on retry
+            // so another writer's intervening edit is reported as a conflict.
+            _ = try await provider.request(library + "/videos/" + video.id, method: "PATCH",
+                                           body: JSONEncoder().encode(["takeover": true]), ifMatch: video.revision)
+            takenOver += 1
+            plan.bindings["video"] = .init(id: video.id, revision: video.revision + 1, action: "update")
+            data = try await postImport(plan)
+        }
         struct Result: Decodable {
             let unresolved: [String]
             let mapping: [String: String]
@@ -195,6 +219,14 @@ extension PacanidoSync {
             }
         }
         return true
+    }
+
+    private func postImport(_ plan: ImportPlan) async throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        let payload = try encoder.encode(plan)
+        let key = "vieweroo-" + SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        return try await request("imports", method: "POST", body: payload, idempotencyKey: key)
     }
 
     private func loadRecords(_ kind: RecordKind, items: [DocumentRecord], profile: PacanidoProfile,

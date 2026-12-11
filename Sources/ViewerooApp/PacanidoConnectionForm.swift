@@ -33,9 +33,9 @@ struct PacanidoConnectionForm: View {
                         .accessibilityLabel("Connection name")
                 }
                 GridRow {
-                    Text("Provider key")
-                    SecureField(sameServer ? "Use saved key" : "Pacanido provider key", text: $key)
-                        .accessibilityLabel("Pacanido provider key")
+                    Text("API key")
+                    SecureField(sameServer ? "Use saved key" : "Pacanido API key", text: $key)
+                        .accessibilityLabel("Pacanido API key")
                 }
             }
             .disabled(checking)

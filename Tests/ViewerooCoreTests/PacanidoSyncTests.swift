@@ -203,7 +203,7 @@ struct PacanidoSyncTests {
                     row["videoId"] = videoID
                     return try inventory(request, [row])
                 case ("GET", "profile"):
-                    return try reply(request, ["providerProfileId": "active-profile", "revision": 3,
+                    return try reply(request, ["profileId": "active-profile", "revision": 3,
                                                "definition": ["externalIds": ["videos.externalId1": "Remote ID"]]])
                 case ("GET", videoID):
                     return try reply(request, ["id": videoID, "title": title, "revision": 11 + writes,
@@ -217,6 +217,9 @@ struct PacanidoSyncTests {
                     #expect(bindings["video"]?["action"] as? String == "update")
                     let document = try #require(plan["document"] as? [String: Any])
                     let video = try #require(document["video"] as? [String: Any])
+                    #expect(document["profileId"] as? String == "active-profile")
+                    #expect(document["profileRevision"] as? Int == 3)
+                    #expect(document["providerProfileId"] == nil && document["providerProfileRevision"] == nil)
                     #expect(video["externalId1"] == nil)
                     title = try #require(video["title"] as? String)
                     writes += 1
@@ -235,6 +238,62 @@ struct PacanidoSyncTests {
         #expect(first.sent == 1)
         #expect(second.unchanged == 1)
         #expect(await server.writes == 1)
+    }
+
+    @Test func takeoverRequiresConsentAnUnlockedVideoAndCurrentRevisions() async throws {
+        enum Scenario: CaseIterable { case declined, locked, reassignedFile, staleVideo, importConflict, success }
+        actor Server {
+            let scenario: Scenario
+            var imports = 0
+            var patches = 0
+
+            init(_ scenario: Scenario) { self.scenario = scenario }
+
+            func handle(_ request: URLRequest) throws -> (Data, URLResponse) {
+                switch (request.httpMethod, request.url?.lastPathComponent) {
+                case ("GET", "snapshot"), ("GET", "files"):
+                    var row = file()
+                    row["videoId"] = scenario == .reassignedFile && imports > 0 ? "other" : "destination"
+                    return try inventory(request, [row])
+                case ("GET", "profile"):
+                    return try reply(request, ["profileId": "org.pacanido.standard", "revision": 1])
+                case ("GET", "destination"):
+                    return try reply(request, ["id": "destination", "revision": 4, "locked": scenario == .locked,
+                                               "title": "Original", "associations": []])
+                case ("PATCH", "destination"):
+                    let data = try #require(request.httpBody)
+                    #expect(try JSONDecoder().decode([String: Bool].self, from: data) == ["takeover": true])
+                    #expect(request.value(forHTTPHeaderField: "If-Match") == "\"4\"")
+                    patches += 1
+                    if scenario == .staleVideo { return try reply(request, ["code": "stale_revision"], status: 412) }
+                    return try reply(request, [:], status: 204)
+                case ("POST", "imports"):
+                    let data = try #require(request.httpBody)
+                    let plan = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                    #expect(plan["takeover"] == nil && plan["replace"] == nil && plan["locked"] == nil)
+                    let bindings = try #require(plan["bindings"] as? [String: [String: Any]])
+                    #expect(bindings["video"]?["revision"] as? Int == 4 + patches)
+                    imports += 1
+                    if patches == 0 { return try reply(request, ["code": "not_owner"], status: 403) }
+                    if scenario == .importConflict { return try reply(request, ["code": "stale_file"], status: 409) }
+                    return try reply(request, ["mapping": ["video": "destination"], "unresolved": []])
+                default: Issue.record("Unexpected request"); return try reply(request, [:], status: 400)
+                }
+            }
+        }
+        for scenario in Scenario.allCases {
+            let server = Server(scenario)
+            let api = try client { try await server.handle($0) }
+            let entry = PacanidoEntry(osHash: digest, sizeBytes: size, title: "Updated")
+            let report = try await api.send([entry], takeOwnership: scenario != .declined)
+            #expect(report.processed == 1)
+            #expect(report.ownershipRequired == (scenario == .declined ? 1 : 0))
+            #expect(report.locked == (scenario == .locked ? 1 : 0))
+            #expect(report.sent == (scenario == .success ? 1 : 0))
+            #expect(report.conflicts == ([.reassignedFile, .staleVideo, .importConflict].contains(scenario) ? 1 : 0))
+            #expect(report.takenOver == ([.importConflict, .success].contains(scenario) ? 1 : 0))
+            #expect(await server.patches == ([.staleVideo, .importConflict, .success].contains(scenario) ? 1 : 0))
+        }
     }
 
     @Test func importUsesOnlyMatchedMetadataAndChecksTheDestinationRevision() async throws {
